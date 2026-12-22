@@ -1,64 +1,89 @@
-# Marc Ecko's Getting Up - XBE Recomp
+# Marc Ecko's Getting Up - PC Port
 
-An unofficial native PC port of the original Xbox version of Marc Ecko's Getting Up, with extended graphics options and other enhancements.
+Play the original Xbox version of **Marc Ecko's Getting Up: Contents Under Pressure** on a modern PC: true widescreen, high frame rates, current controllers, and your own music on the in-game iPod.
 
-This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp) tool.
+It is not an emulator. The Xbox game's code is recompiled into a program for your PC with [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
 
-> [!NOTE]
-> This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
+### [Download the latest version](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest)
 
-## Installation
+> [!IMPORTANT]
+> **You need your own copy of the original Xbox game.** No game files are included here, and please do not ask for them.
 
-1. Download `GettingUp.zip` from [Releases](https://github.com/BuiiBuii1/GettingUp-Recomp/releases) and unpack it into a folder of its own.
-2. Run `GettingUpLauncher.exe` and choose your copy of the game: a disc image (`.iso`), or a folder with the extracted files. The launcher checks it and puts it in place.
-3. The game is then prepared for your PC. This happens once and can take a few minutes.
+| Display settings | Your own iPod songs |
+|---|---|
+| ![The launcher's display settings](docs/launcher-display.png) | ![The launcher's iPod page with replaced songs](docs/launcher-ipod.png) |
 
-Change settings and start the game from the launcher. Settings are kept in `settings.toml` beside it. You can also put the game files into the `assets` folder yourself and run `GettingUp.exe`.
-### Linux (beta)
+## Highlights
 
-`GettingUp-x86_64.AppImage` runs on desktop Linux and `GettingUp-Linux.tar.gz` also on Steam Deck, both through Wine or Proton. See [its instructions](linux/README-Linux.md).
+- **Looks right on today's screens.** True widescreen with an unstretched HUD, any resolution, up to 300% render resolution, HDR.
+- **Runs smoothly.** Frame rates up to your monitor's, on Direct3D 12, Direct3D 11 or Vulkan.
+- **Controllers just work.** Xbox, PlayStation and Switch, with rumble and matching Xbox, PS4 or PS5 button prompts.
+- **Your music on the iPod.** Replace songs with your MP3, FLAC, WAV, M4A or WMA files, and restore the originals at any time.
+- **Discord status.** Shows your level, health, skills, rep and time played.
+- **Easy setup.** The launcher checks your disc image, puts it in place and prepares the game.
+
+## Install
+
+### Windows
+
+1. Download `GettingUp.zip` from the [latest release](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest) and unpack it into a folder of its own.
+2. Open `GettingUpLauncher.exe` and choose your copy of the game: a disc image (`.iso`) or a folder with the extracted files.
+3. Wait while the game is prepared for your PC. This happens once and can take a few minutes. Then play.
+
+**To update,** unpack the new zip over the old folder. Your saves, settings, songs and game stay.
+
+### Linux and Steam Deck (beta)
+
+`GettingUp-x86_64.AppImage` is for desktop Linux, `GettingUp-Linux.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
+
+### What your PC needs
+
+- Windows 10 or 11, 64-bit
+- A graphics card with Direct3D 12, Direct3D 11 or Vulkan 1.3
+- Room for the game, up to about 8 GB. A disc image on the same drive takes no extra room.
 
 ## Features
 
-### Display
-- True widescreen, with the HUD, menus and messages in their real shape.
-- Any resolution, high frame rates, VSync, HDR output and brightness.
+**Display and graphics**
+- True widescreen that shows more of the world, with the HUD, menus and messages in their real shape
+- Fullscreen, borderless or windowed, frame rate limit, VSync, HDR output, brightness
+- Render resolution from 50% to 300%, texture filtering, replacement textures, movies in their real proportions
 
-### Graphics
-- Render resolution up to 300%, texture filtering, replacement textures.
-- Direct3D 12, Direct3D 11 and Vulkan.
+**Controls**
+- Plug in or switch controllers at any time. The first one to press a button is player 1.
+- Button prompts follow your controller, or choose a set in the launcher, the original one included
+- **To leave the game,** hold View (Share, Create) for a moment or press Esc. The game stops while you choose.
 
-### Controller
-Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble. The first controller to press a button is player 1, and it keeps its place when it drops out for a moment.
+**Your own iPod songs** (converted on Windows)
+- Choose a song on the launcher's iPod page, pick your file, and give it a title and artist
+- The game's own files are never changed. Restore one song, restore all, or switch yours off.
+- The first five songs are on the iPod from the start, the others once you find them in the game
+- Songs that also play in levels are replaced there too
 
-Button prompts for current Xbox, PS4 and PS5 controllers. They follow the controller in use, or can be chosen in the launcher.
+**More**
+- Field of view, camera distance, skipping the startup logos, frame rate counter
+- Save backups from the launcher
+- Discord status on Windows, which can be switched off on the launcher's Game page
+- Your own splash screen: put a `splash.png` or `splash.bmp` beside the exe
 
-### Your Own iPod Songs
-On the launcher's iPod page, replace any song on the game's iPod with your own MP3, FLAC, WAV, M4A or WMA file and give it a title and artist. Songs are converted to the game's format (128 kbit/s WMA) into a `custom` folder. The game's own files are never changed: restore one song or all of them at any time, or switch your songs off.
+## Questions
 
-- The first five songs are on the iPod from the start, the others once they are found in the game.
-- Songs that also play in levels are replaced there too.
+**Which version of the game do I need?** The original Xbox version. The launcher checks your copy and tells you if it is another release.
 
-### General
-- Discord status: shows the level you are on, your health, skills and rep, and the time played while Discord is running. It can be switched off on the launcher's Game page.
-- Exit menu: hold View (Share, Create) for a moment or press Esc. The game stops while it is open.
-- Skip the startup logos, field of view, camera distance, FPS counter.
-- Back up saves from the launcher.
+**Where are my saves and settings?** In the `hdd` folder and `settings.toml`, beside the launcher.
 
-### Miscellaneous
-- **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
+**It says a controller is missing, or the wrong one is player 1.** Press a button on the one you want to use. Programs that add virtual controllers, such as Moonlight, can get in the way: close them and try again.
 
-## System Requirements
+**The picture has problems, or the game closes by itself.** Try another graphics API and 100% render resolution on the launcher's Graphics page.
 
-### Minimum
-- **OS**
-  - Windows 10 64-bit
-- **GPU** with support for Direct3D 12, Direct3D 11 or Vulkan 1.3
+**Something else is wrong.** [Open an issue](https://github.com/BuiiBuii1/GettingUp-Recomp/issues) with what you did, your graphics card, and the newest file from the `logs` folder. Please never attach game files.
 
-## Building
+## Building it yourself
+
+Players do not need this, the downloads are ready to use.
 
 ### 1. Clone the Repository
-Clone this repository using [Git](https://git-scm.com/).
+`git clone https://github.com/BuiiBuii1/GettingUp-Recomp.git`
 
 ### 2. Add the Required Game Files
 Place your extracted game data files in the `assets` folder. `default.xbe` must be there, with the game's folders beside it.
@@ -71,6 +96,10 @@ Run `build.bat`. The first build recompiles the game and takes a while. The exe 
 
 ## Credits
 
-- [Xbox XBE Recomp](https://github.com/TGP482/XboxXBE-Recomp), the recompiler and runtime this is built on, by TGP482 (MIT License). `sdk/` is a copy of commit `87fae9b` that includes fixes for this game.
+- [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp), the recompiler and runtime this is built on, by TGP482 (MIT License). `sdk/` is a copy of commit `87fae9b` that includes fixes for this game.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) for the overridable function layout and instruction hooks.
 - [Zydis](https://github.com/zyantific/zydis) for decoding x86 instructions, [toml++](https://github.com/marzer/tomlplusplus) for the configs, [Dear ImGui](https://github.com/ocornut/imgui) for the settings overlay and [SDL](https://github.com/libsdl-org/SDL) for the window, input and controllers.
+
+## Legal
+
+This is an unofficial fan project. It is not affiliated with or endorsed by the game's developers, publishers or Marc Ecko. The game, its name, artwork and music belong to their owners.
