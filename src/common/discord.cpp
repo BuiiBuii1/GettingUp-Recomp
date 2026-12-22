@@ -27,6 +27,8 @@ namespace {
 
 // the application on https://discord.com/developers whose name Discord shows; not a secret
 constexpr char kApplication[] = "1584983880488722578";
+// the application's icon; its address changes with the picture, and without one Discord draws a question mark
+constexpr char kPicture[] = "https://cdn.discordapp.com/app-icons/1584983880488722578/ff0d29d649dcd37398643fabd7eca8ae.png?size=512";
 
 struct Level {
     const char* map;
@@ -172,6 +174,7 @@ std::string Activity() {
     // the names above have nothing that JSON escapes
     std::string text = "{\"details\":\"" + where + "\",";
     if (rep || g_story) text += "\"state\":\"Rep: " + std::to_string(rep) + "\",";
+    text += std::string("\"assets\":{\"large_image\":\"") + kPicture + "\",\"large_text\":\"Marc Ecko's Getting Up\"},";
     return text + "\"timestamps\":{\"start\":" + std::to_string(g_started) + "}}";
 }
 
