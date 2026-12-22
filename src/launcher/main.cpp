@@ -83,6 +83,7 @@ struct Settings {
     bool fps_counter = false;
     bool vibration = true;
     bool custom_songs = true;
+    bool discord = true;
     int audio_output = 0;
     bool operator==(const Settings&) const = default;
 };
@@ -153,6 +154,7 @@ void Load() {
         flag("fps_counter", s.fps_counter);
         flag("vibration", s.vibration);
         flag("custom_songs", s.custom_songs);
+        flag("discord", s.discord);
     } catch (const toml::parse_error&) {
         g_status = "settings.toml could not be read. Saving will replace it (the old one is kept as settings.toml.bad).";
         g_status_bad = true;
@@ -190,6 +192,7 @@ bool Save() {
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("vibration", s.vibration);
     t.insert_or_assign("custom_songs", s.custom_songs);
+    t.insert_or_assign("discord", s.discord);
     t.insert_or_assign("audio_output", s.audio_output);
     // written beside the real file and renamed over it, so a failure keeps the old settings
     fs::path tmp = SettingsFile();
@@ -995,6 +998,7 @@ void Game() {
         Slide("Camera distance", "How far the camera stays behind Trane. The original is 100.", s.camera_distance, 50, 250, "%d");
         Toggle("Skip startup logos", "Goes straight past the legal notices and company logos.", s.skip_intros);
         Toggle("FPS counter", "Shows the frame rate in the top left corner.", s.fps_counter);
+        Toggle("Discord status", "Shows your friends the level you are on and your rep, while Discord is running.", s.discord);
         Pick("Speakers", "Automatic follows your Windows sound device.", s.audio_output,
              {{"Automatic", 0}, {"Stereo / headphones", 1}, {"Surround 5.1", 2}, {"Mono", 3}});
     });

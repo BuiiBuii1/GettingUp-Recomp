@@ -1,3 +1,4 @@
+#include "common/discord.h"
 #include "common/exit_menu.h"
 #include "common/options.h"
 
@@ -89,6 +90,7 @@ const app::GameInfo app::kGame = {
                 {"fps_counter", &options::fps_counter, nullptr},
                 {"vibration", &options::vibration, nullptr},
                 {"custom_songs", &options::custom_songs, nullptr},
+                {"discord", &options::discord, nullptr},
                 {"button_prompts", nullptr, &options::button_prompts},
                 {"fov", nullptr, &options::fov},
                 {"camera_distance", nullptr, &options::camera_distance},
@@ -96,7 +98,7 @@ const app::GameInfo app::kGame = {
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
     .init = MountSongs,                   // after the settings load, before the window and boot
-    .loaded = nullptr,                    // image in memory, before its entry point runs
+    .loaded = discord::Start,             // image in memory, before its entry point runs
     .window = exit_menu::LoadFonts,                    // the game window is up
     .message = exit_menu::Message,                   // window messages first; true takes one
     .ui = Ui,                             // ImGui drawing each frame

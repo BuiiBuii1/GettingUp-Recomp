@@ -11,6 +11,7 @@ inline bool skip_intros = false;     // the five clips before the title screen
 inline bool fps_counter = false;
 inline uint32_t button_prompts = 0;  // PromptSet
 inline bool vibration = true;
+inline bool discord = true;          // the level and rep on Discord
 inline bool custom_songs = true;     // the custom folder: the player's own songs on the iPod
 inline uint32_t fov = 65;            // defaultfov, degrees
 inline uint32_t camera_distance = 100;
