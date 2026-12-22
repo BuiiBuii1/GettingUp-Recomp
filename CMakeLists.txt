@@ -41,12 +41,14 @@ add_xbe_image(GettingUp default.xbe game.toml ${GAME_PARTITIONS} game)
 # settings launcher, beside the game
 set(XBE_IMGUI_CORE ${XBE_IMGUI_SOURCES})
 list(FILTER XBE_IMGUI_CORE EXCLUDE REGEX "imgui_impl_(dx12|vulkan)")
-add_executable(GettingUpLauncher WIN32 src/launcher/main.cpp src/launcher/app.rc ${XBE_IMGUI_CORE})
+add_executable(GettingUpLauncher WIN32 src/launcher/main.cpp src/launcher/app.rc ${SDK}/runtime/kernel/disc.cpp
+    ${XBE_IMGUI_CORE})
 target_sources(GettingUp PRIVATE src/launcher/app.rc)
 target_include_directories(GettingUpLauncher SYSTEM PRIVATE ${imgui_SOURCE_DIR} ${sdl3_SOURCE_DIR}/include)
+target_include_directories(GettingUpLauncher PRIVATE ${SDK}/runtime)
 target_compile_definitions(GettingUpLauncher PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 target_link_libraries(GettingUpLauncher PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static d3d11 dxgi d3dcompiler dwmapi
-    windowscodecs ole32 shell32 user32 gdi32)
+    bcrypt windowscodecs ole32 shell32 user32 gdi32)
 target_link_options(GettingUpLauncher PRIVATE -fuse-ld=lld)
 
 # button prompt pictures, drawn by tools/make_prompts.ps1

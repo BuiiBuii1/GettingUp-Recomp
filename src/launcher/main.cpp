@@ -7,20 +7,25 @@
 #endif
 #include <windows.h>
 
+#include <bcrypt.h>
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <tlhelp32.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cwchar>
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -28,6 +33,8 @@
 #include <backends/imgui_impl_dx11.h>
 #include <backends/imgui_impl_win32.h>
 #include <toml++/toml.hpp>
+
+#include "kernel/disc.h"
 
 IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -208,7 +215,10 @@ bool GameRunning() {
     return found;
 }
 
+bool CanPlay();
+
 void Play() {
+    if (!CanPlay()) return;
     if (GameRunning()) {
         g_status = Save() ? "The game is already running. Your changes apply the next time it starts." : g_status;
         return;
@@ -452,6 +462,261 @@ void BackUpSaves() {
     g_status_bad = false;
 }
 
+// Setup: the player's own game, a disc image or its extracted files, put into the assets folder
+
+constexpr char kXbe[] = "default.xbe";
+constexpr char kXbeSha1[] = "ed92a6577cdb880dbe29309c01f4b7e972f4f053";  // the release this port was made from
+
+enum class Found { None, Other, Ready };  // Other: another release, the game itself asks before running it
+Found g_found = Found::None;
+bool g_look_again = false;
+
+struct Install {
+    std::thread thread;
+    std::atomic<bool> running = false, cancel = false, done = false;
+    std::atomic<uint64_t> copied = 0, total = 0;
+    std::string error;  // for the thread's owner once done is set; empty when the game is in place
+} g_install;
+enum class Source { None, Iso, Folder } g_pick = Source::None;  // a dialog to open between frames
+
+bool IsIso(const fs::path& path) { return !_wcsicmp(path.extension().c_str(), L".iso"); }
+
+// where the game looks: the first assets folder beside it or above it
+fs::path Assets() {
+    std::error_code ec;
+    fs::path dir = Dir();
+    for (int i = 0; i < 6; i++) {
+        if (fs::is_directory(dir / "assets", ec)) return dir / "assets";
+        if (!dir.has_parent_path() || dir.parent_path() == dir) break;
+        dir = dir.parent_path();
+    }
+    return Dir() / "assets";
+}
+
+Found Release(std::vector<uint8_t>& xbe) {
+    uint8_t digest[20];
+    if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, xbe.data(), ULONG(xbe.size()), digest, sizeof digest)) return Found::Other;
+    std::string hex;
+    for (uint8_t b : digest) {
+        hex += "0123456789abcdef"[b >> 4];
+        hex += "0123456789abcdef"[b & 15];
+    }
+    return hex == kXbeSha1 ? Found::Ready : Found::Other;
+}
+
+// error says why it is no game when None comes back
+Found LookAtFolder(const fs::path& dir, std::string& error) {
+    std::ifstream f(dir / kXbe, std::ios::binary);
+    std::vector<uint8_t> xbe;
+    if (f) xbe.assign(std::istreambuf_iterator<char>(f), {});
+    if (xbe.empty()) {
+        error = "That folder has no default.xbe. Choose the one with default.xbe and the game's folders in it.";
+        return Found::None;
+    }
+    return Release(xbe);
+}
+Found LookAtIso(const fs::path& iso, std::string& error) {
+    kernel::Disc disc;
+    std::vector<uint8_t> xbe;
+    std::string why;
+    if (!disc.Open(iso, why) || !disc.Load(kXbe, xbe)) {
+        error = "That file is not a disc image of an original Xbox game.";
+        return Found::None;
+    }
+    return Release(xbe);
+}
+
+void LookForGame() {
+    std::string error;
+    fs::path assets = Assets();
+    g_found = LookAtFolder(assets, error);
+    std::error_code ec;
+    for (auto& e : fs::directory_iterator(assets, ec)) {
+        if (g_found == Found::Ready) break;
+        if (IsIso(e.path()) && e.is_regular_file(ec)) g_found = std::max(g_found, LookAtIso(e.path(), error));
+    }
+}
+
+bool CanPlay() {
+    if (g_install.running) return false;
+    LookForGame();
+    if (g_found != Found::None) return true;
+    g_status = "Choose your copy of the game first.";
+    g_status_bad = true;
+    return false;
+}
+
+struct CopyState {
+    uint64_t before;  // bytes of the files already copied
+};
+DWORD CALLBACK CopyProgress(LARGE_INTEGER, LARGE_INTEGER done, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, void* p) {
+    g_install.copied = static_cast<CopyState*>(p)->before + uint64_t(done.QuadPart);
+    return g_install.cancel ? PROGRESS_CANCEL : PROGRESS_CONTINUE;
+}
+// under another name until it is whole
+bool CopyWhole(const fs::path& from, const fs::path& to, uint64_t before) {
+    fs::path part = to;
+    part += ".part";
+    CopyState state{before};
+    std::error_code ec;
+    if (CopyFileExW(from.c_str(), part.c_str(), CopyProgress, &state, nullptr, 0) &&
+        MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return true;
+    DWORD error = GetLastError();
+    fs::remove(part, ec);
+    SetLastError(error);
+    return false;
+}
+
+std::string RoomFor(uint64_t bytes, const fs::path& dir) {
+    std::error_code ec;
+    fs::space_info space = fs::space(dir, ec);
+    if (ec || space.available > bytes + (512ull << 20)) return {};
+    char t[160];
+    std::snprintf(t, sizeof t, "There is not enough room on this drive: the game needs %.1f GB and %.1f GB is free.", double(bytes) / 1e9,
+                  double(space.available) / 1e9);
+    return t;
+}
+
+std::string CopyFailed() {
+    if (g_install.cancel) return "Setup was cancelled.";
+    return "The game could not be copied (Windows error " + std::to_string(GetLastError()) + ").";
+}
+
+std::string InstallIso(const fs::path& iso, const fs::path& assets) {
+    fs::path to = assets / "game.iso";
+    std::error_code ec;
+    if (fs::exists(to, ec)) return "There is already a game.iso in the assets folder. Move it away first.";
+    g_install.total = fs::file_size(iso, ec);
+    // on the same drive a second name for the same file: at once, and no room taken
+    if (CreateHardLinkW(to.c_str(), iso.c_str(), nullptr)) return {};
+    if (std::string room = RoomFor(g_install.total, assets); !room.empty()) return room;
+    return CopyWhole(iso, to, 0) ? std::string() : CopyFailed();
+}
+
+std::string InstallFolder(const fs::path& from, const fs::path& assets) {
+    std::error_code ec;
+    std::vector<fs::path> files;  // default.xbe last: without it a copy cut short is not taken for the game
+    uint64_t total = 0;
+    fs::recursive_directory_iterator it(from, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        total += it->file_size(ec);
+        fs::path name = it->path().lexically_relative(from);
+        if (_wcsicmp(name.c_str(), L"default.xbe")) files.push_back(name);
+    }
+    if (ec) return "The folder could not be read: " + ec.message();
+    files.push_back(kXbe);
+    g_install.total = total;
+    if (std::string room = RoomFor(total, assets); !room.empty()) return room;
+    std::vector<fs::path> made;
+    uint64_t before = 0;
+    for (const fs::path& name : files) {
+        fs::path to = assets / name;
+        fs::create_directories(to.parent_path(), ec);
+        bool was = fs::exists(to, ec);
+        if (g_install.cancel || !CopyWhole(from / name, to, before)) {
+            std::string error = CopyFailed();
+            for (const fs::path& f : made) fs::remove(f, ec);
+            return error;
+        }
+        if (!was) made.push_back(to);
+        before += fs::file_size(from / name, ec);
+        g_install.copied = before;
+    }
+    return {};
+}
+
+std::string InstallFrom(fs::path from) {
+    std::error_code ec;
+    fs::path assets = Assets();
+    bool folder = fs::is_directory(from, ec);
+    if (!folder && !_wcsicmp(from.filename().c_str(), L"default.xbe")) {
+        from = from.parent_path();
+        folder = true;
+    }
+    std::string error;
+    Found found = folder ? LookAtFolder(from, error) : LookAtIso(from, error);
+    if (found == Found::None) return error;
+    if (found == Found::Other)
+        return "This is a different game, or another release of this one. The port needs the release it was made from.";
+    fs::create_directories(assets, ec);
+    if (ec) return "The assets folder could not be made: " + ec.message();
+    fs::path real_from = fs::weakly_canonical(folder ? from : from.parent_path(), ec), real_to = fs::weakly_canonical(assets, ec);
+    if (real_from == real_to) return {};
+    for (fs::path up = real_to; folder && up.has_parent_path() && up != up.parent_path(); up = up.parent_path())
+        if (up == real_from) return "The game's files and this launcher are in the same folder. Give the launcher a folder of its own.";
+    return folder ? InstallFolder(from, assets) : InstallIso(from, assets);
+}
+
+void StartInstall(const fs::path& from) {
+    if (g_install.running) return;
+    if (g_install.thread.joinable()) g_install.thread.join();
+    g_page = 0;
+    g_status.clear();
+    g_status_bad = false;
+    g_install.cancel = g_install.done = false;
+    g_install.copied = g_install.total = 0;
+    g_install.running = true;
+    g_install.thread = std::thread([from] {
+        g_install.error = InstallFrom(from);
+        g_install.done = true;
+    });
+}
+
+// each frame
+void UpdateInstall() {
+    if (g_install.done) {
+        g_install.thread.join();
+        g_install.done = g_install.running = false;
+        LookForGame();
+        g_status = g_install.error;
+        g_status_bad = !g_status.empty();
+        if (!g_status_bad) Play();  // it builds the game's code first, once
+    }
+    if (g_look_again && !g_install.running) LookForGame();
+    g_look_again = false;
+}
+
+void OpenPick() {
+    using Microsoft::WRL::ComPtr;
+    Source pick = g_pick;
+    g_pick = Source::None;
+    if (pick == Source::None) return;
+    ComPtr<IFileOpenDialog> dialog;
+    ComPtr<IShellItem> item;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return;
+    if (pick == Source::Folder) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        dialog->SetTitle(L"Choose the folder with default.xbe in it");
+    } else {
+        const COMDLG_FILTERSPEC types[] = {{L"Xbox disc image", L"*.iso"}, {L"All files", L"*.*"}};
+        dialog->SetFileTypes(UINT(std::size(types)), types);
+        dialog->SetTitle(L"Choose your Getting Up disc image");
+    }
+    wchar_t* path = nullptr;
+    if (FAILED(dialog->Show(g_hwnd)) || FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return;
+    StartInstall(path);
+    CoTaskMemFree(path);
+}
+
+void MakeShortcut() {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> file;
+    wchar_t exe[MAX_PATH];
+    wchar_t* desktop = nullptr;
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    bool ok = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop)) &&
+              SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) &&
+              SUCCEEDED(link->SetPath(exe)) && SUCCEEDED(link->SetWorkingDirectory(Dir().c_str())) && SUCCEEDED(link.As(&file)) &&
+              SUCCEEDED(file->Save((fs::path(desktop) / L"Getting Up.lnk").c_str(), TRUE));
+    CoTaskMemFree(desktop);
+    g_status = ok ? "\"Getting Up\" is on your desktop." : "The shortcut could not be made.";
+    g_status_bad = !ok;
+}
 // Pages
 
 void Resolution();
@@ -518,7 +783,47 @@ int ShownSet() {
     return g_settings.button_prompts <= 3 ? g_settings.button_prompts - 1 : -1;
 }
 
+void Setup() {
+    Section("Set up the game");
+    if (g_install.running) {
+        uint64_t total = g_install.total, copied = g_install.copied;
+        ImGui::TextUnformatted(total ? "Copying the game..." : "Checking the game...");
+        ImGui::Dummy(ImVec2(0, 4 * g_scale));
+        char t[64];
+        std::snprintf(t, sizeof t, "%.1f of %.1f GB", double(copied) / 1e9, double(total) / 1e9);
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, kOrange);
+        ImGui::ProgressBar(total ? float(double(copied) / double(total)) : 0.0f, ImVec2(-1, 26 * g_scale), total ? t : "");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
+        ImGui::BeginDisabled(g_install.cancel);
+        if (ImGui::Button("Cancel", ImVec2(140 * g_scale, 38 * g_scale))) g_install.cancel = true;
+        ImGui::EndDisabled();
+        return;
+    }
+    ImGui::TextWrapped("The game itself is not included. Choose your own copy of the original Xbox version and it is put in place for you.");
+    ImGui::Dummy(ImVec2(0, 8 * g_scale));
+    float gap = 12 * g_scale, wide = (ImGui::GetContentRegionAvail().x - gap) / 2;
+    ImGui::PushStyleColor(ImGuiCol_Button, kOrange);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 156, 60, 255));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(214, 110, 12, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+    if (ImGui::Button("Choose a disc image (.iso)", ImVec2(wide, 64 * g_scale))) g_pick = Source::Iso;
+    ImGui::PopStyleColor(4);
+    ImGui::SameLine(0, gap);
+    if (ImGui::Button("Choose a folder of extracted files", ImVec2(wide, 64 * g_scale))) g_pick = Source::Folder;
+    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    Muted("You can also drop the disc image or the folder onto this window.");
+    Section("What happens next");
+    ImGui::TextWrapped("1.  Your copy is checked, to be sure that it is the right game.");
+    ImGui::TextWrapped("2.  It goes into the assets folder. A disc image on the same drive takes no extra room.");
+    ImGui::TextWrapped("3.  The game is prepared for your PC. This happens once and can take a few minutes.");
+}
+
 void Home() {
+    if (g_install.running || g_found == Found::None) {
+        Setup();
+        return;
+    }
     Settings& s = g_settings;
     Section("Quick setup");
     float gap = 12 * g_scale, wide = (ImGui::GetContentRegionAvail().x - gap * 2) / 3, high = 104 * g_scale;
@@ -654,6 +959,7 @@ void Tools() {
         if (tool("Saved games", "Where the game keeps its saves.", "Open folder")) Open(Dir() / "hdd");
         if (tool("Replacement textures", "Put your own images here. The game picks up changes while it runs.", "Open folder"))
             Open(Dir() / "textures" / "replacement");
+        if (tool("Desktop shortcut", "Opens this launcher from your desktop.", "Create shortcut")) MakeShortcut();
         if (tool("Logs", "Useful when something goes wrong.", "Open folder")) Open(Dir() / "logs");
         if (tool("Default settings", "Puts every setting back. Saves are not touched.", "Reset settings")) {
             g_settings = Settings{};
@@ -752,6 +1058,8 @@ void Frame() {
     ImGui::PushTextWrapPos(right - 20 * g_scale);
     std::string status = g_status;
     if (changed && !g_status_bad && g_status != "Defaults restored. Save or play to keep them.") status = "You have unsaved changes. Play saves them too.";
+    if (status.empty() && g_install.running) status = "Setting up the game.";
+    if (status.empty() && g_found == Found::None) status = "Choose your copy of the game to begin.";
     if (status.empty()) status = g_pad ? "Shoulder buttons change pages. Start plays." : "Ready to play.";
     ImGui::PushStyleColor(ImGuiCol_Text, g_status_bad ? IM_COL32(255, 120, 100, 255) : changed ? IM_COL32(255, 190, 120, 255) : IM_COL32(176, 174, 170, 255));
     ImGui::PushFont(g_small);
@@ -768,7 +1076,9 @@ void Frame() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 156, 60, 255));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(214, 110, 12, 255));
     ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+    ImGui::BeginDisabled(g_install.running || g_found == Found::None);
     if (ImGui::Button("PLAY", ImVec2(button.x * 1.4f, button.y)) || g_play_asked) Play();
+    ImGui::EndDisabled();
     g_play_asked = false;
     if (ImGui::IsWindowAppearing()) ImGui::SetItemDefaultFocus();
     ImGui::PopStyleColor(4);
@@ -871,6 +1181,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 MakeView();
             }
             return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(wp) != WA_INACTIVE) g_look_again = true;  // the files may have been put there by hand
+            break;
+        case WM_DROPFILES: {
+            wchar_t path[1024];
+            if (DragQueryFileW(HDROP(wp), 0, path, UINT(std::size(path))) && g_found == Found::None) StartInstall(path);
+            DragFinish(HDROP(wp));
+            return 0;
+        }
         case WM_CLOSE:
             g_quit = true;
             return 0;
@@ -924,6 +1243,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     LoadPrompts();
     StartPads();
     Load();
+    LookForGame();
+    DragAcceptFiles(g_hwnd, TRUE);
+    // a disc image or folder dropped onto the launcher's file
+    int argc = 0;
+    if (wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        if (argc > 1 && g_found == Found::None) StartInstall(argv[1]);
+        LocalFree(argv);
+    }
     ShowWindow(g_hwnd, SW_SHOW);
     SetForegroundWindow(g_hwnd);
 
@@ -937,6 +1264,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             Sleep(30);
             continue;
         }
+        OpenPick();
+        UpdateInstall();
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         UpdatePads(GetForegroundWindow() == g_hwnd);
@@ -949,6 +1278,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         if (g_swap->Present(1, 0) == DXGI_STATUS_OCCLUDED) Sleep(30);
     }
+    g_install.cancel = true;
+    if (g_install.thread.joinable()) g_install.thread.join();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

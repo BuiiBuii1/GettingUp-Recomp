@@ -9,10 +9,11 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 
 ## Installation
 
-- Put your game files in the `assets` folder. This can be an ISO, or the extracted data files.
-- Run `GettingUp.exe`. The first start compiles the game's code for your PC, this only happens once.
-- Run `GettingUpLauncher.exe` to change settings and start the game. They are kept in `settings.toml` beside the exe.
+1. Download `GettingUp.zip` from [Releases](https://github.com/BuiiBuii1/GettingUp-Recomp/releases) and unpack it into a folder of its own.
+2. Run `GettingUpLauncher.exe` and choose your copy of the game: a disc image (`.iso`), or a folder with the extracted files. The launcher checks it and puts it in place.
+3. The game is then prepared for your PC. This happens once and can take a few minutes.
 
+Change settings and start the game from the launcher. Settings are kept in `settings.toml` beside it. You can also put the game files into the `assets` folder yourself and run `GettingUp.exe`.
 ## Features
 
 ### Display
