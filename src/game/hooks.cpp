@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "common/exit_menu.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "xdk/hle.h"
@@ -144,6 +145,7 @@ X86_FUNC(sub_00242FE0) {  // opens a movie
 }
 X86_EXTERN_FUNC(__imp__sub_00242720);
 X86_FUNC(sub_00242720) {  // (picture, x, y, width, height), the caller pops
+    exit_menu::MovieFrame();
     uint32_t at = R32(ctx.esp + 4), w = R32(ctx.esp + 16), h = R32(ctx.esp + 20);
     float shape = options::FrameAspect();
     if (!options::movie_fix || !at || w != R32(0x7DE8E0) || h < 400 || h > 1024 || shape <= kConsoleAspect + 0.01f) {

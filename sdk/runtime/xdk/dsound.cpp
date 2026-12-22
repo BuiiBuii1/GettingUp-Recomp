@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 
+#include "app/game_info.h"
 #include "audio/audio.h"
 #include "xbe/xbe.h"
 #include "xdk/dsound.h"
@@ -760,6 +761,10 @@ void MixVoice(Voice& v, float* bins, uint32_t frames) {
 }
 
 void Render(float* out, uint32_t frames) {
+    if (app::kGame.hold && app::kGame.hold()) {  // each voice goes on from where it is
+        std::fill_n(out, size_t(frames) * audio::kChannels, 0.0f);
+        return;
+    }
     static std::vector<float> bins;  // the output thread alone renders
     bins.assign(size_t(frames) * kBins, 0.0f);
     std::lock_guard<std::recursive_mutex> lock(g_lock);

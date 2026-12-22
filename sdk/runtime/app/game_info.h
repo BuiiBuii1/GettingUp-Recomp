@@ -44,6 +44,9 @@ struct GameInfo {
     // render thread, each frame: a folder beside the exe with images named as a texture pack's, the button prompts of the
     // controller in use, say; an empty name for none. The player's own pack goes before it.
     const wchar_t* (*extra_textures)();
+    // any thread: true keeps the title from its next frame, with the last one shown on under the UI and the sound off
+    bool (*hold)();
+    void (*opened)(const std::string& name);  // any thread: a file the title opened, by its own path
 };
 extern const GameInfo kGame;
 

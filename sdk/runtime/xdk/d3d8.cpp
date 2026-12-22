@@ -788,7 +788,7 @@ static uint32_t SwapFrame() {
         }
         app::FinishHandover();
     }
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    std::unique_lock<std::recursive_mutex> lock(g_lock);
     g_presents++;
     // the kept display is shown until the title presents its own
     kernel::SetSavedDataAddress(0);
@@ -803,6 +803,13 @@ static uint32_t SwapFrame() {
     Walk(Dev(kDevPush));  // reports asked for at the end of the frame
     if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
     app::Pace();
+    while (g_backend && app::kGame.hold && app::kGame.hold()) {
+        lock.unlock();
+        Sleep(1);
+        lock.lock();
+        g_backend->Present(SurfaceOf(g_buffers[1]));
+        app::Pace();
+    }
     // like the XDK, the surfaces stay put and their memory rotates: titles keep back buffer pointers and copy its data
     uint32_t last = g_buffers[g_buffer_count - 1], data = R32(last + 4), lk = R32(last + 8);
     for (uint32_t i = g_buffer_count - 1; i > 0; i--) {

@@ -983,6 +983,9 @@ void Controls() {
     } else {
         Muted("Shows the 2001 Xbox buttons, with its Black and White buttons for the right and left shoulders.");
     }
+    Section("Leaving the game");
+    ImGui::TextWrapped("Hold %s for a moment, or press Esc on the keyboard. The game stops while you choose.",
+                       set == 1 ? "Share" : set == 2 ? "Create" : set == 0 ? "View" : "Back");
 }
 
 void Game() {
