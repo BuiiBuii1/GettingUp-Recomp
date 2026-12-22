@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -16,10 +19,30 @@ namespace input {
 
 namespace {
 
-// a controller takes the lowest free port when it is plugged in and keeps it until it is unplugged
+// A controller gets a port with its first button press, the lowest free one: what sits unused (a guitar adapter, the
+// virtual pad of a streaming program) does not push the player to port 2. Until then the unused ones only count as
+// plugged in, on the ports nobody has had yet. A port whose controller goes away waits for it, or for the next one that
+// is plugged in or pressed, and stays connected with nothing held for kGraceMs: remapping programs swap their virtual
+// pad while a game starts.
+constexpr uint64_t kGraceMs = 6000;
+
+struct Device {
+    SDL_Gamepad* pad = nullptr;
+    PadKind kind = PadKind::None;
+    std::string key;  // the same after a replug and in the next process
+};
+
+struct Port {
+    Device device;           // key and kind stay when the pad goes
+    uint64_t lost = 0;       // SDL_GetTicks when it went, 0 for never
+    bool Waiting() const { return !device.pad && lost; }
+};
+
 std::mutex g_lock;
 bool g_sdl = false;
-SDL_Gamepad* g_pads[4] = {};
+Port g_ports[4];
+std::vector<Device> g_unused;
+std::vector<std::string> g_known_unused;  // unused in the process before this one
 std::atomic<PadKind> g_kinds[4] = {};
 
 PadKind KindOf(SDL_Gamepad* pad) {
@@ -33,25 +56,132 @@ PadKind KindOf(SDL_Gamepad* pad) {
     }
 }
 
+std::string KeyOf(SDL_Gamepad* pad) {
+    if (const char* path = SDL_GetGamepadPath(pad)) return path;
+    char guid[33];
+    SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(pad)), guid, sizeof guid);
+    return guid;
+}
+
+void UpdateKinds() {
+    size_t next = 0;
+    for (int i = 0; i < 4; i++) {
+        const Port& p = g_ports[i];
+        if (p.device.pad || p.lost) g_kinds[i] = p.device.kind;
+        else g_kinds[i] = next < g_unused.size() ? g_unused[next++].kind : PadKind::None;
+    }
+}
+
+void Give(Port& port, Device device) {
+    LOGI("input: controller %d is %s", int(&port - g_ports) + 1, SDL_GetGamepadName(device.pad));
+    port.device = std::move(device);
+    port.lost = 0;
+}
+
+Port* FirstWaiting() {
+    Port* p = std::find_if(std::begin(g_ports), std::end(g_ports), [](const Port& q) { return q.Waiting(); });
+    return p == std::end(g_ports) ? nullptr : p;
+}
+
 void AddPad(SDL_JoystickID id) {
-    for (SDL_Gamepad* pad : g_pads)
-        if (pad && SDL_GetGamepadID(pad) == id) return;
-    SDL_Gamepad** slot = std::find(std::begin(g_pads), std::end(g_pads), nullptr);
-    if (slot == std::end(g_pads)) return;
-    *slot = SDL_OpenGamepad(id);
-    if (*slot) g_kinds[slot - g_pads] = KindOf(*slot);
-    const char* name = *slot ? SDL_GetGamepadName(*slot) : SDL_GetError();
-    LOGI("input: controller %d %s: %s", int(slot - g_pads) + 1, *slot ? "plugged in" : "failed to open", name ? name : "");
+    for (const Port& p : g_ports)
+        if (p.device.pad && SDL_GetGamepadID(p.device.pad) == id) return;
+    for (const Device& d : g_unused)
+        if (SDL_GetGamepadID(d.pad) == id) return;
+    Device device;
+    device.pad = SDL_OpenGamepad(id);
+    if (!device.pad) {
+        LOGI("input: a controller failed to open: %s", SDL_GetError());
+        return;
+    }
+    device.kind = KindOf(device.pad);
+    device.key = KeyOf(device.pad);
+    LOGI("input: plugged in: %s", SDL_GetGamepadName(device.pad));
+    Port* port = std::find_if(std::begin(g_ports), std::end(g_ports),
+                              [&](const Port& p) { return p.Waiting() && p.device.key == device.key; });
+    if (port == std::end(g_ports)) {
+        auto known = std::find(g_known_unused.begin(), g_known_unused.end(), device.key);
+        port = known == g_known_unused.end() ? FirstWaiting() : nullptr;
+        if (known != g_known_unused.end()) g_known_unused.erase(known);
+    }
+    if (port) Give(*port, std::move(device));
+    else g_unused.push_back(std::move(device));
+    UpdateKinds();
 }
 
 void RemovePad(SDL_JoystickID id) {
-    for (int i = 0; i < 4; i++) {
-        if (!g_pads[i] || SDL_GetGamepadID(g_pads[i]) != id) continue;
-        SDL_CloseGamepad(g_pads[i]);
-        g_pads[i] = nullptr;
-        g_kinds[i] = PadKind::None;
-        LOGI("input: controller %d unplugged", i + 1);
+    for (Port& p : g_ports) {
+        if (!p.device.pad || SDL_GetGamepadID(p.device.pad) != id) continue;
+        SDL_CloseGamepad(p.device.pad);
+        p.device.pad = nullptr;
+        p.lost = std::max<uint64_t>(SDL_GetTicks(), 1);
+        LOGI("input: controller %d unplugged", int(&p - g_ports) + 1);
     }
+    std::erase_if(g_unused, [&](const Device& d) {
+        if (SDL_GetGamepadID(d.pad) != id) return false;
+        SDL_CloseGamepad(d.pad);
+        // the only controller there was, before its first press: port 1 waits for it all the same
+        if (Port& first = g_ports[0]; g_unused.size() == 1 && !first.device.pad && !first.lost) {
+            first.device = {nullptr, d.kind, d.key};
+            first.lost = std::max<uint64_t>(SDL_GetTicks(), 1);
+        }
+        return true;
+    });
+    UpdateKinds();
+}
+
+bool AnyButton(SDL_Gamepad* pad) {
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+        if (SDL_GetGamepadButton(pad, SDL_GamepadButton(b))) return true;
+    return false;
+}
+
+void GivePressed() {
+    for (size_t i = 0; i < g_unused.size();) {
+        Port* port = AnyButton(g_unused[i].pad) ? FirstWaiting() : nullptr;
+        if (!port && AnyButton(g_unused[i].pad)) {
+            port = std::find_if(std::begin(g_ports), std::end(g_ports), [](const Port& p) { return !p.device.pad; });
+            if (port == std::end(g_ports)) port = nullptr;
+        }
+        if (!port) {
+            i++;
+            continue;
+        }
+        Give(*port, std::move(g_unused[i]));
+        g_unused.erase(g_unused.begin() + ptrdiff_t(i));
+        UpdateKinds();
+    }
+}
+
+bool Connected(int port) {
+    const Port& p = g_ports[port];
+    if (p.device.pad) return true;
+    if (p.lost) return SDL_GetTicks() - p.lost < kGraceMs;
+    size_t before = 0;  // ports ahead of this one that unused controllers count on
+    for (int i = 0; i < port; i++) before += !g_ports[i].device.pad && !g_ports[i].lost;
+    return before < g_unused.size();
+}
+
+// who has which port, for the process a relaunch starts: a line per port, then the unused ones
+constexpr const char* kPortsVariable = "XBE_CONTROLLERS";
+
+void Restore() {
+    const char* text = std::getenv(kPortsVariable);
+    if (!text) return;
+    std::string all = text;
+    for (size_t at = 0, line = 0; at < all.size(); line++) {
+        size_t end = std::min(all.find('\n', at), all.size());
+        std::string key = all.substr(at, end - at);
+        at = end + 1;
+        if (line >= 4) {
+            g_known_unused.push_back(std::move(key));
+        } else if (size_t space = key.find(' '); space != std::string::npos) {
+            g_ports[line].device.kind = PadKind(std::atoi(key.c_str()));
+            g_ports[line].device.key = key.substr(space + 1);
+            g_ports[line].lost = std::max<uint64_t>(SDL_GetTicks(), 1);
+        }
+    }
+    UpdateKinds();
 }
 
 // once a millisecond at most, however many ports and threads read
@@ -66,6 +196,7 @@ void UpdatePads() {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
+    GivePressed();
 }
 
 }  // namespace
@@ -88,6 +219,7 @@ void Init() {
     LOGI("input: SDL %d.%d.%d", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v));
     std::lock_guard lock(g_lock);
     g_sdl = true;
+    Restore();
     int count = 0;
     if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
         for (int i = 0; i < count; i++) AddPad(ids[i]);
@@ -100,8 +232,8 @@ Pad Poll(int port) {
     {
         std::lock_guard lock(g_lock);
         UpdatePads();
-        if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) {
-            p.connected = true;
+        p.connected = port >= 0 && port < 4 && Connected(port);
+        if (SDL_Gamepad* pad = p.connected ? g_ports[port].device.pad : nullptr) {
             constexpr SDL_GamepadButton kButtons[] = {
                 SDL_GAMEPAD_BUTTON_DPAD_UP,   SDL_GAMEPAD_BUTTON_DPAD_DOWN,  SDL_GAMEPAD_BUTTON_DPAD_LEFT,
                 SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_START,     SDL_GAMEPAD_BUTTON_BACK,
@@ -135,19 +267,33 @@ uint16_t HeldOnAnyController() {
     std::lock_guard lock(g_lock);
     UpdatePads();
     uint16_t held = 0;
-    for (SDL_Gamepad* pad : g_pads)
+    auto add = [&](SDL_Gamepad* pad) {
         for (auto [button, mask] : kFaceButtons)
             if (pad && SDL_GetGamepadButton(pad, button)) held |= mask;
+    };
+    for (const Port& p : g_ports) add(p.device.pad);
+    for (const Device& d : g_unused) add(d.pad);
     return held;
 }
 
-// the motors run until set again
+void KeepPortsForRelaunch() {
+    std::lock_guard lock(g_lock);
+    std::string text;
+    for (const Port& p : g_ports) {
+        if (p.device.pad || p.lost) text += std::to_string(uint32_t(p.device.kind)) + " " + p.device.key;
+        text += "\n";
+    }
+    for (const Device& d : g_unused) text += d.key + "\n";
+    _putenv_s(kPortsVariable, text.c_str());
+}
+
 PadKind KindOnPort(int port) { return port >= 0 && port < 4 ? g_kinds[port].load() : PadKind::None; }
 
+// the motors run until set again
 void Rumble(int port, uint16_t left, uint16_t right) {
     if (app::kGame.rumble) app::kGame.rumble(port, left, right);
     std::lock_guard lock(g_lock);
-    if (port >= 0 && port < 4 && g_pads[port]) SDL_RumbleGamepad(g_pads[port], left, right, 0);
+    if (port >= 0 && port < 4 && g_ports[port].device.pad) SDL_RumbleGamepad(g_ports[port].device.pad, left, right, 0);
 }
 
 }  // namespace input

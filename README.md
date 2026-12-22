@@ -29,7 +29,7 @@ Change settings and start the game from the launcher. Settings are kept in `sett
 - Direct3D 12, Direct3D 11 and Vulkan.
 
 ### Controller
-Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
+Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble. The first controller to press a button is player 1, and it keeps its place when it drops out for a moment.
 
 Button prompts for current Xbox, PS4 and PS5 controllers. They follow the controller in use, or can be chosen in the launcher.
 

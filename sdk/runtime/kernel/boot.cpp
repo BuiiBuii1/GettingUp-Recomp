@@ -4,6 +4,7 @@
 #include <fstream>
 
 #include "app/app.h"
+#include "core/input.h"
 #include "kernel/kernel.h"
 
 #ifndef NOMINMAX
@@ -246,6 +247,7 @@ void Relaunch(const char* exe) {
     if (line.find(L"--relaunched") == std::wstring::npos) line += L" --relaunched";  // no boot splash again
     // this process lives on through the handover: the new one binds the same ports
     xnet::CloseSockets();
+    input::KeepPortsForRelaunch();
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
