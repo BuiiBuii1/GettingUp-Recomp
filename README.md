@@ -16,7 +16,7 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 Change settings and start the game from the launcher. Settings are kept in `settings.toml` beside it. You can also put the game files into the `assets` folder yourself and run `GettingUp.exe`.
 ### Linux (beta)
 
-`GettingUp-Linux.tar.gz` runs on desktop Linux and Steam Deck through Wine or Proton, see [its instructions](linux/README-Linux.md).
+`GettingUp-x86_64.AppImage` runs on desktop Linux and `GettingUp-Linux.tar.gz` also on Steam Deck, both through Wine or Proton. See [its instructions](linux/README-Linux.md).
 
 ## Features
 

@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# The AppImage's start. An AppImage cannot be written to and the game keeps its files beside it, so it lives in the home
+# folder: this puts it there, brings it up to date after a new download, and starts it.
+set -euo pipefail
+
+app=${APPDIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+source=$app/usr/share/gettingup
+home=${GETTINGUP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/gettingup/game}
+
+if [ "${1:-}" = --folder ]; then printf '%s\n' "$home"; exit 0; fi
+
+say() {
+    printf '%s\n' "$1" >&2
+    if [ ! -t 2 ]; then
+        if command -v zenity >/dev/null; then zenity --error --title="Getting Up" --text="$1" 2>/dev/null || true
+        elif command -v kdialog >/dev/null; then kdialog --title "Getting Up" --error "$1" 2>/dev/null || true
+        fi
+    fi
+}
+
+# only the program's own files are replaced: the game, saves, settings and songs are not among them. The build's name goes
+# in last, so a copy cut short is made again.
+set_up() {
+    mkdir -p "$home" && rm -rf "$home/.new" "$home/build-id" || return 1
+    cp -R --no-preserve=mode,ownership "$source" "$home/.new" || return 1
+    mv "$home/.new/build-id" "$home/.build-id" || return 1
+    cp -R --remove-destination "$home/.new/." "$home/" || return 1
+    rm -rf "$home/.new"
+    chmod +x "$home/GettingUp.sh" && mv "$home/.build-id" "$home/build-id"
+}
+if ! cmp -s "$source/build-id" "$home/build-id"; then
+    if ! set_up; then
+        rm -rf "$home/.new" "$home/.build-id"
+        say "Getting Up could not be set up in $home. Check that there is room and that the folder can be written to."
+        exit 1
+    fi
+fi
+
+exec "$home/GettingUp.sh" "$@"

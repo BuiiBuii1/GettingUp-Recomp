@@ -4,6 +4,7 @@
 #   ./GettingUp.sh /path/game.iso  sets up the game from that disc image or folder of extracted files
 #   ./GettingUp.sh --game          the game, without the launcher
 #   ./GettingUp.sh --install       adds it to the application menu (--uninstall takes it out again)
+# As an AppImage it takes the same, and --folder prints where the game and its saves are.
 # GETTINGUP_RUNNER=wine, umu or proton picks what to run it with, PROTONPATH names a Proton folder.
 set -euo pipefail
 
@@ -43,7 +44,8 @@ find_proton() {
 
 add_to_menu() {
     mkdir -p "$(dirname "$entry")"
-    local quoted=${here//\\/\\\\}
+    local start=${APPIMAGE:-$here/GettingUp.sh}  # the AppImage itself, which keeps the game up to date
+    local quoted=${start//\\/\\\\}
     quoted=${quoted//\"/\\\"}
     quoted=${quoted//\$/\\\$}
     quoted=${quoted//\`/\\\`}
@@ -53,7 +55,7 @@ add_to_menu() {
         echo "Type=Application"
         echo "Name=Getting Up"
         echo "Comment=Marc Ecko's Getting Up"
-        echo "Exec=\"$quoted/GettingUp.sh\""
+        echo "Exec=\"$quoted\""
         echo "Icon=$here/gettingup.png"
         echo "Categories=Game;"
         echo "StartupNotify=true"
@@ -67,7 +69,7 @@ case "${1:-}" in
     --install) add_to_menu; exit 0 ;;
     --uninstall) rm -f "$entry"; echo "Getting Up is out of your application menu."; exit 0 ;;
     --game) program=GettingUp.exe ;;
-    -h | --help) sed -n '2,7s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h | --help) sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     "") ;;
     *)
         if [ ! -e "$1" ]; then say "There is no file or folder named $1"; exit 1; fi
