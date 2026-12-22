@@ -54,11 +54,17 @@ struct Choice {
     int value;
 };
 
+// on Linux: Vulkan runs there as it is, Direct3D through a translation layer
+bool OnWine() {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return wine;
+}
+
 // the defaults are the game's own, but for a full screen at the desktop's size
 struct Settings {
     int display_mode = 1;  // kModes
     int width = 0, height = 0;
-    int renderer = 1;      // kRenderers
+    int renderer = OnWine() ? 2 : 1;  // kRenderers
     int render_percent = 100;
     int anisotropic_filtering = 16;
     int fps_cap = 60;
@@ -215,6 +221,16 @@ bool GameRunning() {
     return found;
 }
 
+// Wine's own C++ library takes the place of the one beside the game, and its locks do not fit the game's: it hangs before
+// the first frame. This makes Wine use the game's.
+void UseOwnRuntime() {
+    if (!OnWine()) return;
+    for (const wchar_t* dll : {L"msvcp140", L"vcruntime140", L"vcruntime140_1"}) {
+        const wchar_t order[] = L"native,builtin";
+        RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Wine\\AppDefaults\\GettingUp.exe\\DllOverrides", dll, REG_SZ, order, sizeof order);
+    }
+}
+
 bool CanPlay();
 
 void Play() {
@@ -224,6 +240,7 @@ void Play() {
         return;
     }
     if (!Save()) return;
+    UseOwnRuntime();
     fs::path exe = Dir() / kGameExe;
     std::wstring line = L"\"" + exe.wstring() + L"\"";
     STARTUPINFOW si{sizeof(si)};
@@ -866,9 +883,9 @@ void Home() {
         line("Frame rate limit", fps);
         line("Graphics API", kApiNames[s.renderer]);
         const char* name = g_pad ? SDL_GetGamepadName(g_pad) : nullptr;
-        line("Controller", g_pad ? (name ? name : "Connected") : "None found. Plug one in or connect it in Windows.");
+        line("Controller", g_pad ? (name ? name : "Connected") : "None found");
     });
-    if (s.render_percent >= 300 && s.renderer != 1) {
+    if (s.render_percent >= 300 && s.renderer != 1 && !OnWine()) {
         ImGui::Dummy(ImVec2(0, 4 * g_scale));
         Muted("300% has been tested most with Direct3D 12. If the game freezes or closes by itself, try that first.");
     }
@@ -901,7 +918,8 @@ void Graphics() {
              {{"50% (fastest)", 50}, {"75%", 75}, {"100%", 100}, {"150%", 150}, {"200% (smooth)", 200}, {"300% (smoothest)", 300}});
         Pick("Texture filtering", "Keeps walls and floors sharp when seen at an angle.", s.anisotropic_filtering,
              {{"Original", 0}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x (sharpest)", 16}});
-        Pick("Graphics API", "Direct3D 12 is the most tested. Try another one if the picture has problems.", s.renderer,
+        Pick("Graphics API",
+             OnWine() ? "Vulkan is the best choice on Linux." : "Direct3D 12 is the most tested. Try another one if the picture has problems.", s.renderer,
              {{"Direct3D 12", 1}, {"Direct3D 11", 0}, {"Vulkan", 2}});
         Toggle("Replacement textures", "Uses your own images from textures\\replacement, when there are any.", s.custom_textures);
         Toggle("Movie shape fix", "Shows movies in their real proportions and crops their black bars.", s.movie_fix);
@@ -913,7 +931,7 @@ void Controls() {
     Section("Controller");
     const char* name = g_pad ? SDL_GetGamepadName(g_pad) : nullptr;
     ImGui::TextUnformatted(g_pad ? (name ? name : "Connected") : "No controller found");
-    Muted(g_pad ? "Plug in or switch controllers at any time, the game follows." : "Plug one in, or connect it in Windows' Bluetooth settings.");
+    Muted(g_pad ? "Plug in or switch controllers at any time, the game follows." : "Plug one in, or pair it in your Bluetooth settings.");
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     Rows([&] {
         Pick("Button prompts", "Automatic follows your controller. Choose a set yourself if Steam or DS4Windows makes a PlayStation pad look like an Xbox one.",
@@ -1124,19 +1142,33 @@ void Style() {
     ImGui::GetStyle() = st;
 }
 
-ImFont* Font(const wchar_t* file, float size) {
+// Windows' own fonts, or on Linux the like of them that Proton and the common distributions have
+constexpr const wchar_t* kTextFonts[] = {L"segoeui.ttf", L"arial.ttf", L"tahoma.ttf", L"Z:\\usr\\share\\fonts\\noto\\NotoSans-Regular.ttf",
+                                         L"Z:\\usr\\share\\fonts\\truetype\\noto\\NotoSans-Regular.ttf",
+                                         L"Z:\\usr\\share\\fonts\\truetype\\dejavu\\DejaVuSans.ttf", L"Z:\\usr\\share\\fonts\\TTF\\DejaVuSans.ttf",
+                                         L"Z:\\usr\\share\\fonts\\dejavu-sans-fonts\\DejaVuSans.ttf",
+                                         L"Z:\\usr\\share\\fonts\\liberation\\LiberationSans-Regular.ttf"};
+constexpr const wchar_t* kTitleFonts[] = {L"seguibl.ttf", L"arialbd.ttf", L"tahomabd.ttf", L"Z:\\usr\\share\\fonts\\noto\\NotoSans-Bold.ttf",
+                                          L"Z:\\usr\\share\\fonts\\truetype\\noto\\NotoSans-Bold.ttf",
+                                          L"Z:\\usr\\share\\fonts\\truetype\\dejavu\\DejaVuSans-Bold.ttf", L"Z:\\usr\\share\\fonts\\TTF\\DejaVuSans-Bold.ttf",
+                                          L"Z:\\usr\\share\\fonts\\dejavu-sans-fonts\\DejaVuSans-Bold.ttf",
+                                          L"Z:\\usr\\share\\fonts\\liberation\\LiberationSans-Bold.ttf"};
+
+template <size_t N>
+ImFont* Font(const wchar_t* const (&files)[N], float size) {
     wchar_t windows[MAX_PATH];
     GetWindowsDirectoryW(windows, MAX_PATH);
-    fs::path path = fs::path(windows) / "Fonts" / file;
     std::error_code ec;
     ImGuiIO& io = ImGui::GetIO();
-    if (fs::exists(path, ec))
-        if (ImFont* f = io.Fonts->AddFontFromFileTTF(path.string().c_str(), size * g_scale)) return f;
+    for (const wchar_t* file : files) {
+        fs::path path = fs::path(windows) / L"Fonts" / file;  // a whole path stays as it is
+        if (fs::is_regular_file(path, ec))
+            if (ImFont* f = io.Fonts->AddFontFromFileTTF(path.string().c_str(), size * g_scale)) return f;
+    }
     ImFontConfig c;
     c.SizePixels = size * g_scale;
     return io.Fonts->AddFontDefault(&c);
 }
-
 ID3D11DeviceContext* g_context = nullptr;
 IDXGISwapChain* g_swap = nullptr;
 ID3D11RenderTargetView* g_view = nullptr;
@@ -1233,9 +1265,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     Style();
-    g_body = Font(L"segoeui.ttf", 18);
-    g_small = Font(L"segoeui.ttf", 14.5f);
-    g_title = Font(L"seguibl.ttf", 46);
+    g_body = Font(kTextFonts, 18);
+    g_small = Font(kTextFonts, 14.5f);
+    g_title = Font(kTitleFonts, 46);
     io.FontDefault = g_body;
     ImGui_ImplWin32_Init(g_hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);

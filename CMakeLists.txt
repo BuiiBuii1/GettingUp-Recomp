@@ -48,7 +48,7 @@ target_include_directories(GettingUpLauncher SYSTEM PRIVATE ${imgui_SOURCE_DIR} 
 target_include_directories(GettingUpLauncher PRIVATE ${SDK}/runtime)
 target_compile_definitions(GettingUpLauncher PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 target_link_libraries(GettingUpLauncher PRIVATE tomlplusplus::tomlplusplus SDL3::SDL3-static d3d11 dxgi d3dcompiler dwmapi
-    bcrypt windowscodecs ole32 shell32 user32 gdi32)
+    advapi32 bcrypt windowscodecs ole32 shell32 user32 gdi32)
 target_link_options(GettingUpLauncher PRIVATE -fuse-ld=lld)
 
 # button prompt pictures, drawn by tools/make_prompts.ps1

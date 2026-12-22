@@ -14,6 +14,10 @@ This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/Xbox
 3. The game is then prepared for your PC. This happens once and can take a few minutes.
 
 Change settings and start the game from the launcher. Settings are kept in `settings.toml` beside it. You can also put the game files into the `assets` folder yourself and run `GettingUp.exe`.
+### Linux (beta)
+
+`GettingUp-Linux.tar.gz` runs on desktop Linux and Steam Deck through Wine or Proton, see [its instructions](linux/README-Linux.md).
+
 ## Features
 
 ### Display
