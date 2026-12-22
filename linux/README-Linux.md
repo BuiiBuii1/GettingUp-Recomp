@@ -7,13 +7,13 @@ Both downloads are the same game. Neither includes Wine: install `wine` (64-bit,
 
 ## AppImage
 
-1. Make `GettingUp-x86_64.AppImage` executable, in its file properties or with `chmod +x`, and open it.
+1. Make the AppImage executable, in its file properties or with `chmod +x`, and open it.
 2. Choose your disc image (`.iso`) or folder of extracted files. The game is prepared once, then it starts.
-3. `./GettingUp-x86_64.AppImage --install` adds it to your application menu.
+3. Starting it with `--install` adds it to your application menu.
 
 The game, saves, settings and songs are in `~/.local/share/gettingup/game`. To update, open the new AppImage: they are kept. If it does not open, your system lacks FUSE: start it with `--appimage-extract-and-run`.
 
-## Package (`GettingUp-Linux.tar.gz`)
+## Package (`.tar.gz`)
 
 1. Unpack it somewhere in your home folder.
 2. Run `./GettingUp.sh` and choose your disc image or folder of extracted files.

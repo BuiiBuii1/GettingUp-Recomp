@@ -7,6 +7,9 @@ app=${APPDIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 source=$app/usr/share/gettingup
 home=${GETTINGUP_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/gettingup/game}
 
+# RecompLauncher unpacks the AppImage into a folder of its own, and says where the game writes
+if [ -n "${RECOMPLAUNCHER_DATA:-}" ]; then exec "$source/GettingUp.sh" "$@"; fi
+
 if [ "${1:-}" = --folder ]; then printf '%s\n' "$home"; exit 0; fi
 
 say() {

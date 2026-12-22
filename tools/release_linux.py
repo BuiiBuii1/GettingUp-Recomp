@@ -1,8 +1,9 @@
-"""Writes GettingUp-Linux.tar.gz from the folder release.bat gathered, with the start script for Wine and Proton.
+"""Writes GettingUp-v<VERSION>-Linux-x86_64.tar.gz from the folder release.bat gathered, with the start script for Wine and Proton.
 
 Run release.bat first. Python writes the archive because Windows' tar cannot mark the script as a program.
 """
 import io
+import json
 import struct
 import tarfile
 from pathlib import Path
@@ -21,10 +22,18 @@ def icon_png() -> bytes:
     return ico[offset : offset + size]
 
 
+def add_file(tar: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    info.mode = 0o644
+    tar.addfile(info, io.BytesIO(data))
+
+
 def main() -> None:
     if not (STAGE / "GettingUpLauncher.exe").exists():
         raise SystemExit(f"{STAGE} is not there: run release.bat first")
-    out = ROOT / "GettingUp-Linux.tar.gz"
+    version = (ROOT / "VERSION").read_text().strip()
+    out = ROOT / f"GettingUp-v{version}-Linux-x86_64.tar.gz"
 
     def plain(info: tarfile.TarInfo) -> tarfile.TarInfo:
         info.uid = info.gid = 0
@@ -33,14 +42,15 @@ def main() -> None:
         return info
 
     with tarfile.open(out, "w:gz", compresslevel=6) as tar:
-        tar.add(STAGE, TOP, filter=plain)
+        # through Wine the game does not reach Discord, so RecompLauncher's own status stays on there
+        support = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
+        del support["handles_discord_presence"]
+        skip = f"{TOP}/recomplauncher.json"
+        tar.add(STAGE, TOP, filter=lambda info: None if info.name == skip else plain(info))
+        add_file(tar, skip, (json.dumps(support, indent=2, ensure_ascii=False) + "\n").encode())
         for name in ("GettingUp.sh", "README-Linux.md"):
             tar.add(ROOT / "linux" / name, f"{TOP}/{name}", filter=plain)
-        png = icon_png()
-        info = tarfile.TarInfo(f"{TOP}/gettingup.png")
-        info.size = len(png)
-        info.mode = 0o644
-        tar.addfile(info, io.BytesIO(png))
+        add_file(tar, f"{TOP}/gettingup.png", icon_png())
     print(f"{out.name} written, {out.stat().st_size / 1e6:.1f} MB")
 
 

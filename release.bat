@@ -2,6 +2,8 @@
 set "GAME_EXE=GettingUp"
 cd /d "%~dp0"
 set "OUT=out\build\release"
+set /p VERSION=<VERSION
+set "ZIP=%GAME_EXE%-v%VERSION%-Windows-x64.zip"
 set "D3DCOMPILER=%ProgramFiles(x86)%\Windows Kits\10\Redist\D3D\x64\d3dcompiler_47.dll"
 if not exist "%D3DCOMPILER%" (echo d3dcompiler_47.dll not found: install the Windows SDK from the Visual Studio Installer & exit /b 1)
 rem the Visual C++ runtime beside the executable, so a fresh Windows install needs nothing more
@@ -14,7 +16,7 @@ rem the configure step writes where the SDK is
 if not exist "%OUT%\sdk_dir.txt" cmake --preset release >nul || exit /b 1
 if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update the SDK. && exit /b 1
 set /p SDK=<out\build\release\sdk_dir.txt
-del /q "%GAME_EXE%.zip" 2>nul
+del /q "%ZIP%" 2>nul
 rem what goes in the zip is gathered in one folder, with an empty assets folder where the game (files or .iso) goes
 set "STAGE=%OUT%\release"
 rd /s /q "%STAGE%" 2>nul
@@ -28,8 +30,8 @@ robocopy "%OUT%\compiler" "%STAGE%\compiler" /e /xd work /njh /njs /ndl /nfl >nu
 if errorlevel 8 exit /b 1
 robocopy "%OUT%\prompts" "%STAGE%\prompts" /e /njh /njs /ndl /nfl >nul
 if errorlevel 8 exit /b 1
-for %%f in ("%OUT%\%GAME_EXE%.exe" "%OUT%\%GAME_EXE%Launcher.exe" "%OUT%\dxcompiler.dll" "%OUT%\dxil.dll" README.md "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll") do copy /y "%%~f" "%STAGE%\" >nul || (echo could not copy %%~f & exit /b 1)
+for %%f in ("%OUT%\%GAME_EXE%.exe" "%OUT%\%GAME_EXE%Launcher.exe" "%OUT%\dxcompiler.dll" "%OUT%\dxil.dll" README.md recomplauncher.json "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll") do copy /y "%%~f" "%STAGE%\" >nul || (echo could not copy %%~f & exit /b 1)
 copy /y "%SDK%\LICENSE" "%STAGE%\SDK-LICENSE.txt" >nul || exit /b 1
 rem the tar that comes with Windows writes zip files too
-"%SystemRoot%\System32\tar.exe" -a -c -f "%GAME_EXE%.zip" -C "%STAGE%" . || exit /b 1
-echo %GAME_EXE%.zip written
+"%SystemRoot%\System32\tar.exe" -a -c -f "%ZIP%" -C "%STAGE%" . || exit /b 1
+echo %ZIP% written

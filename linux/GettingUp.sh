@@ -2,7 +2,7 @@
 # Starts Getting Up on Linux through Wine, umu or Steam's Proton.
 #   ./GettingUp.sh                 the launcher: set up the game, change settings, play
 #   ./GettingUp.sh /path/game.iso  sets up the game from that disc image or folder of extracted files
-#   ./GettingUp.sh --game          the game, without the launcher
+#   ./GettingUp.sh --game          the game, without the launcher; --game=/path/game.iso with that copy
 #   ./GettingUp.sh --install       adds it to the application menu (--uninstall takes it out again)
 # As an AppImage it takes the same, and --folder prints where the game and its saves are.
 # GETTINGUP_RUNNER=wine, umu or proton picks what to run it with, PROTONPATH names a Proton folder.
@@ -42,6 +42,9 @@ find_proton() {
     printf '%s\n' "$found"
 }
 
+# a Linux path as Wine and Proton see it
+windows_path() { printf 'Z:%s' "$(readlink -f "$1" | tr / '\134')"; }
+
 add_to_menu() {
     mkdir -p "$(dirname "$entry")"
     local start=${APPIMAGE:-$here/GettingUp.sh}  # the AppImage itself, which keeps the game up to date
@@ -69,17 +72,32 @@ case "${1:-}" in
     --install) add_to_menu; exit 0 ;;
     --uninstall) rm -f "$entry"; echo "Getting Up is out of your application menu."; exit 0 ;;
     --game) program=GettingUp.exe ;;
+    --game=* | --prepare)  # with a copy named on the command line, as RecompLauncher starts it
+        program=GettingUp.exe
+        for arg in "$@"; do
+            case "$arg" in
+                --game=*) args+=("--game=$(windows_path "${arg#--game=}")") ;;
+                *) args+=("$arg") ;;
+            esac
+        done
+        ;;
     -h | --help) sed -n '2,8s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     "") ;;
     *)
         if [ ! -e "$1" ]; then say "There is no file or folder named $1"; exit 1; fi
-        # a Linux path as Wine and Proton see it
-        args=("Z:$(readlink -f "$1" | tr / '\134')")
+        args=("$(windows_path "$1")")
         ;;
 esac
 
 if [ "$(uname -m)" != x86_64 ]; then say "Getting Up needs a 64-bit Intel or AMD processor."; exit 1; fi
-if [ ! -w "$here" ]; then say "Getting Up keeps its saves and settings in its own folder, and $here cannot be written to. Move it to your home folder."; exit 1; fi
+if [ -n "${RECOMPLAUNCHER_DATA:-}" ]; then
+    # the Wine folder can be made again: apart from the saves
+    prefix=$RECOMPLAUNCHER_DATA/cache
+    mkdir -p "$prefix"
+    RECOMPLAUNCHER_DATA=$(windows_path "$RECOMPLAUNCHER_DATA")
+    export RECOMPLAUNCHER_DATA
+    unset TMPDIR  # Wine 10 does not survive one with a space in it, and nothing here writes to it
+elif [ ! -w "$here" ]; then say "Getting Up keeps its saves and settings in its own folder, and $here cannot be written to. Move it to your home folder."; exit 1; fi
 
 runner=${GETTINGUP_RUNNER:-}
 steam=$(find_steam || true)

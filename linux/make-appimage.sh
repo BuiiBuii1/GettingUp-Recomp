@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Makes GettingUp-x86_64.AppImage from GettingUp-Linux.tar.gz (release.bat, then tools/release_linux.py). On Linux, with
+# Makes the AppImage from the Linux package of this VERSION (release.bat, then tools/release_linux.py). On Linux, with
 # squashfs-tools and curl; on Windows in a container:
 #   docker run --rm -v "%CD%:/src" debian:trixie sh -c "apt-get update && apt-get install -y squashfs-tools curl && bash /src/linux/make-appimage.sh"
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-package=$root/GettingUp-Linux.tar.gz
-out=$root/GettingUp-x86_64.AppImage
+version=$(tr -d '\r\n' <"$root/VERSION")
+package=$root/GettingUp-v$version-Linux-x86_64.tar.gz
+out=$root/GettingUp-v$version-Linux-x86_64.AppImage
 # what opens the image: AppImage's own, https://github.com/AppImage/type2-runtime
 runtime_url=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
@@ -22,6 +23,7 @@ tar -xzf "$package" -C "$app/usr/share"
 mv "$app/usr/share/GettingUp" "$app/usr/share/gettingup"
 sha256sum "$package" | cut -d ' ' -f 1 >"$app/usr/share/gettingup/build-id"
 install -m 755 "$root/linux/AppRun" "$app/AppRun"
+mv "$app/usr/share/gettingup/recomplauncher.json" "$app/recomplauncher.json"  # where RecompLauncher reads it
 cp "$app/usr/share/gettingup/gettingup.png" "$app/gettingup.png"
 cp "$app/gettingup.png" "$app/.DirIcon"
 cat >"$app/gettingup.desktop" <<'DESKTOP'
