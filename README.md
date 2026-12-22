@@ -40,7 +40,7 @@ On the launcher's iPod page, replace any song on the game's iPod with your own M
 - Songs that also play in levels are replaced there too.
 
 ### General
-- Discord status: shows the level you are on, your rep and the time played while Discord is running. It can be switched off on the launcher's Game page.
+- Discord status: shows the level you are on, your health, skills and rep, and the time played while Discord is running. It can be switched off on the launcher's Game page.
 - Exit menu: hold View (Share, Create) for a moment or press Esc. The game stops while it is open.
 - Skip the startup logos, field of view, camera distance, FPS counter.
 - Back up saves from the launcher.

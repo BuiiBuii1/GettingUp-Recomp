@@ -8,6 +8,8 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -104,13 +106,33 @@ void ReadLevel() {
     }
 }
 
+bool Valid(uint32_t va, uint32_t size) { return va >= 0x10000 && va < 0x08000000 - size && !(va & 3); }
+
+// "HP 80% \u00B7 Skills 45%", empty without a player: the character behind 0x7CFAE8 has each bar's value and size
+std::string Bars() {
+    constexpr uint32_t kPlayer = 0x7CFAE8, kCharacter = 0x0C, kHealth = 0x134, kSkills = 0xA80, kEnd = 0xA88;
+    uint32_t holder = kernel::R32(kPlayer);
+    uint32_t player = Valid(holder, 0x10) ? kernel::R32(holder + kCharacter) : 0;
+    if (!Valid(player, kEnd)) return {};
+    // in steps of 5, or a bar that fills slowly would be news to Discord each time
+    auto percent = [&](uint32_t at) {
+        float now, most;
+        std::memcpy(&now, kernel::HostPtr(player + at), 4);
+        std::memcpy(&most, kernel::HostPtr(player + at + 4), 4);
+        if (!(most > 0 && most < 1e6f && now > -1e6f && now < 1e6f)) return -1;
+        return std::clamp(int(std::ceil(now / most * 20)), 0, 20) * 5;
+    };
+    int health = percent(kHealth), skills = percent(kSkills);
+    if (health < 0 || skills < 0) return {};
+    return "HP " + std::to_string(health) + "% \\u00B7 Skills " + std::to_string(skills) + "%";
+}
+
 // the total the game shows (0x293670): 45 levels' scores in the session, whose address is behind the one at 0x8F4C8C
 uint32_t Rep() {
     constexpr uint32_t kSession = 0x8F4C8C, kScores = 0x938, kStride = 0x20, kCount = 45;
-    auto valid = [](uint32_t va) { return va >= 0x10000 && va < 0x08000000 - kScores - kStride * kCount && !(va & 3); };
     uint32_t p = kernel::R32(kSession);
-    uint32_t session = valid(p) ? kernel::R32(p) : 0;
-    if (!valid(session)) return 0;
+    uint32_t session = Valid(p, 4) ? kernel::R32(p) : 0;
+    if (!Valid(session, kScores + kStride * kCount)) return 0;
     uint32_t rep = 0;
     for (uint32_t i = 0; i < kCount; i++) rep += kernel::R16(session + kScores + i * kStride);
     return rep;
@@ -173,7 +195,9 @@ std::string Activity() {
     rep = kept;
     // the names above have nothing that JSON escapes
     std::string text = "{\"details\":\"" + where + "\",";
-    if (rep || g_story) text += "\"state\":\"Rep: " + std::to_string(rep) + "\",";
+    std::string stats = g_level ? Bars() : "";
+    if (rep || g_story) stats += (stats.empty() ? "Rep " : " \\u00B7 Rep ") + std::to_string(rep);
+    if (!stats.empty()) text += "\"state\":\"" + stats + "\",";
     text += std::string("\"assets\":{\"large_image\":\"") + kPicture + "\",\"large_text\":\"Marc Ecko's Getting Up\"},";
     return text + "\"timestamps\":{\"start\":" + std::to_string(g_started) + "}}";
 }

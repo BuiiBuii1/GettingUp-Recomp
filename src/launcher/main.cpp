@@ -998,7 +998,7 @@ void Game() {
         Slide("Camera distance", "How far the camera stays behind Trane. The original is 100.", s.camera_distance, 50, 250, "%d");
         Toggle("Skip startup logos", "Goes straight past the legal notices and company logos.", s.skip_intros);
         Toggle("FPS counter", "Shows the frame rate in the top left corner.", s.fps_counter);
-        Toggle("Discord status", "Shows your friends the level you are on and your rep, while Discord is running.", s.discord);
+        Toggle("Discord status", "Shows your friends your level, health, skills and rep, while Discord is running.", s.discord);
         Pick("Speakers", "Automatic follows your Windows sound device.", s.audio_output,
              {{"Automatic", 0}, {"Stereo / headphones", 1}, {"Surround 5.1", 2}, {"Mono", 3}});
     });
