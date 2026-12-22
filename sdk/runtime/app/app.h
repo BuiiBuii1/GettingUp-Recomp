@@ -55,17 +55,28 @@ bool Widescreen();
 float FrameAspect();
 
 std::filesystem::path ExeDir();
+// --name=value or --name value on the command line, empty without
+std::wstring Argument(const wchar_t* name);
+// everything the title and this program write: --data, or RECOMPLAUNCHER_DATA from the launcher of that name, else
+// beside the exe
+std::filesystem::path DataDir();
+// what can be made again, apart from the saves when it has a data folder: in DataDir's cache folder, else beside the exe
+std::filesystem::path CacheDir(const wchar_t* name);
 // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
 // image (.iso), which it mounts as D:; false after telling the player what is missing
 struct GameFiles {
     std::filesystem::path dir;
     std::vector<uint8_t> xbe;
 };
-bool FindGame(GameFiles& game);
+// --game names the copy to use instead: a disc image, or a folder with the extracted files. With refused, nothing is
+// asked and it gets the reason.
+bool FindGame(GameFiles& game, std::wstring* refused = nullptr);
 std::string Sha1(const std::vector<uint8_t>& data);  // lower case hex
 // the recompiled code, <exe>.dll, built from the game in assets when missing or out of date (game_code.cpp) and
 // loaded; false after telling the player why the game cannot start, or when they chose not to start it yet
 bool PrepareGameCode(const GameFiles& game);
+// --prepare: the same build without a window or a question, "progress 0.4 text" lines on stdout; the exit code
+int PrepareOnly();
 int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
 void* Window();  // HWND
 // boot splash: GameInfo::splash .bmp or .png beside the exe, up before the game window

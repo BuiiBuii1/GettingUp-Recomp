@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <shellapi.h>
 #include <timeapi.h>
 
 #include <algorithm>
@@ -50,7 +51,7 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         }
         kernel::LogGuestStack(*t->ctx, 256);
     }
-    auto dir = ExeDir() / "CrashDumps";
+    auto dir = DataDir() / "CrashDumps";
     CreateDirectoryW(dir.c_str(), nullptr);
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -181,6 +182,37 @@ std::filesystem::path ExeDir() {
     return std::filesystem::path(p).parent_path();
 }
 
+std::wstring Argument(const wchar_t* name) {
+    std::wstring value, key = std::wstring(L"--") + name;
+    int count = 0;
+    wchar_t** args = CommandLineToArgvW(GetCommandLineW(), &count);
+    for (int i = 1; args && i < count; i++) {
+        std::wstring arg = args[i];
+        if (arg == key && i + 1 < count) value = args[i + 1];
+        else if (arg.compare(0, key.size() + 1, key + L"=") == 0) value = arg.substr(key.size() + 1);
+    }
+    LocalFree(args);
+    return value;
+}
+
+std::filesystem::path DataDir() {
+    static const std::filesystem::path dir = [] {
+        std::filesystem::path d = Argument(L"data");
+        if (d.empty())
+            if (const wchar_t* given = _wgetenv(L"RECOMPLAUNCHER_DATA")) d = given;
+        if (d.empty()) return ExeDir();
+        std::error_code ec;
+        d = std::filesystem::absolute(d, ec);
+        std::filesystem::create_directories(d, ec);
+        return d;
+    }();
+    return dir;
+}
+
+std::filesystem::path CacheDir(const wchar_t* name) {
+    return DataDir() == ExeDir() ? ExeDir() / name : DataDir() / "cache" / name;
+}
+
 int Instance() {
     static const int n = [] {
         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
@@ -263,7 +295,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
-    logx::Init((app::ExeDir() / "logs").string(), log, relaunched);
+    logx::Init((app::DataDir() / "logs").string(), log, relaunched);
+    if (std::wcsstr(GetCommandLineW(), L" --prepare")) return app::PrepareOnly();
     app::Load();
     if (app::kGame.init) app::kGame.init();
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
@@ -306,7 +339,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::wstring hdd = app::Instance() > 1 ? L"hdd" + std::to_wstring(app::Instance()) : L"hdd";
     if (app::Instance())
         SetWindowTextW(app::g_hwnd, (std::wstring(app::kGame.title) + L" [" + std::to_wstring(app::Instance()) + L"]").c_str());
-    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / hdd).string())) {
+    if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::DataDir() / hdd).string())) {
         MessageBoxW(app::g_hwnd, L"The game failed to start, see the log in the logs folder.", app::kGame.short_title,
                     MB_ICONERROR);
         return 1;

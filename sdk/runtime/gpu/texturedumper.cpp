@@ -502,7 +502,7 @@ bool LatchSettings() {
     if (now == g.set) return false;
     if (now.pack != g.set.pack || now.extra != g.set.extra) g.changed = Clock::time_point{};  // list again at once
     g.set = now;
-    fs::path root = app::ExeDir() / "textures";
+    fs::path root = app::DataDir() / "textures";
     g.pack_dir = root / "replacement";
     if (now.dumping) {
         g.dump_dir = root / "dumps";

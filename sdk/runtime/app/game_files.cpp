@@ -28,10 +28,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// the game folder beside the exe or in any folder above it (the build output)
+// the game folder in the data folder, beside the exe or in any folder above it (the build output)
 fs::path FindAssets() {
     auto dir = ExeDir();
     std::error_code ec;
+    if (fs::is_directory(DataDir() / IMAGE_ASSETS, ec)) return DataDir() / IMAGE_ASSETS;
     for (int i = 0; i < 6; i++) {
         if (fs::is_directory(dir / IMAGE_ASSETS, ec)) return dir / IMAGE_ASSETS;
         if (!dir.has_parent_path() || dir.parent_path() == dir) break;
@@ -71,11 +72,17 @@ std::string Sha1(const std::vector<uint8_t>& data) {
     return hex;
 }
 
-bool FindGame(GameFiles& game) {
-    fs::path assets = FindAssets();
+bool FindGame(GameFiles& game, std::wstring* refused) {
     std::vector<fs::path> isos;
     std::error_code ec;
-    if (!assets.empty())
+    fs::path given = Argument(L"game"), assets = given.empty() ? FindAssets() : given;
+    bool image = !given.empty() && fs::is_regular_file(given, ec);
+    if (image) {
+        assets = given.parent_path();
+        if (_wcsicmp(given.filename().c_str(), std::wstring(std::begin(IMAGE_XBE), std::end(IMAGE_XBE)).c_str())) isos.push_back(given);
+        else image = false;  // the extracted files, by the one that names them
+    }
+    if (!assets.empty() && !image)
         for (auto& e : fs::directory_iterator(assets, ec)) {
             std::wstring ext = e.path().extension().wstring();
             std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return wchar_t(std::towlower(c)); });
@@ -105,7 +112,7 @@ bool FindGame(GameFiles& game) {
     };
 
     std::vector<uint8_t> xbe;
-    if (!assets.empty() && ReadHostFile(assets / IMAGE_XBE, xbe) && consider(assets, std::move(xbe), nullptr)) return true;
+    if (!assets.empty() && !image && ReadHostFile(assets / IMAGE_XBE, xbe) && consider(assets, std::move(xbe), nullptr)) return true;
     for (const fs::path& iso : isos) {
         auto disc = std::make_unique<kernel::Disc>();
         std::string error;
@@ -120,6 +127,13 @@ bool FindGame(GameFiles& game) {
         if (consider(iso, std::move(xbe), std::move(disc))) return true;
     }
 
+    if (refused) {
+        *refused = other_name.empty() ? L"This is not a copy of the original Xbox game. Choose its disc image (.iso), or the folder with "
+                                        L"default.xbe in it."
+                                      : L"This is a different release of the game than this port was made from. Choose the original "
+                                        L"Xbox release it needs.";
+        return false;
+    }
     if (other_name.empty()) {
         MessageBoxW(nullptr, kGame.missing, kGame.short_title, MB_ICONERROR);
         return false;

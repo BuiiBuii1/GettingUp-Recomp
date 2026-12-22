@@ -64,7 +64,7 @@ const wchar_t* PromptTextures() {
 }
 
 void MountSongs() {
-    if (options::custom_songs) kernel::MountOverlay(app::ExeDir() / "custom");
+    if (options::custom_songs) kernel::MountOverlay(app::DataDir() / "custom");
 }
 
 void Rumble(int, uint16_t& left, uint16_t& right) {

@@ -111,7 +111,12 @@ fs::path Dir() {
     GetModuleFileNameW(nullptr, p, MAX_PATH);
     return fs::path(p).parent_path();
 }
-fs::path SettingsFile() { return Dir() / "settings.toml"; }
+// everything written: beside this program, or where the launcher that started it says, as the game does
+fs::path Data() {
+    const wchar_t* given = _wgetenv(L"RECOMPLAUNCHER_DATA");
+    return given && *given ? fs::path(given) : Dir();
+}
+fs::path SettingsFile() { return Data() / "settings.toml"; }
 
 toml::table ReadFile() {
     std::ifstream f(SettingsFile());
@@ -169,7 +174,7 @@ bool Save() {
     try {
         t = ReadFile();
     } catch (const toml::parse_error&) {
-        fs::copy_file(SettingsFile(), Dir() / "settings.toml.bad", fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(SettingsFile(), Data() / "settings.toml.bad", fs::copy_options::overwrite_existing, ec);
     }
     t.insert_or_assign("display_mode", kModes[s.display_mode]);
     t.insert_or_assign("renderer", kRenderers[s.renderer]);
@@ -465,7 +470,7 @@ void Open(const fs::path& path) {
 
 void BackUpSaves() {
     std::error_code ec;
-    fs::path saves = Dir() / "hdd" / "E";
+    fs::path saves = Data() / "hdd" / "E";
     g_status_bad = true;
     if (!fs::exists(saves, ec)) {
         g_status = "There are no saves to back up yet.";
@@ -476,7 +481,7 @@ void BackUpSaves() {
     char name[64];
     std::snprintf(name, sizeof name, "saves %04u-%02u-%02u %02u.%02u.%02u", now.wYear, now.wMonth, now.wDay, now.wHour,
                   now.wMinute, now.wSecond);
-    fs::path to = Dir() / "save backups" / name;
+    fs::path to = Data() / "save backups" / name;
     fs::create_directories(to, ec);
     if (!ec) fs::copy(saves, to / "E", fs::copy_options::recursive, ec);
     if (ec) {
@@ -506,9 +511,10 @@ enum class Source { None, Iso, Folder, Song } g_pick = Source::None;  // a dialo
 
 bool IsIso(const fs::path& path) { return !_wcsicmp(path.extension().c_str(), L".iso"); }
 
-// where the game looks: the first assets folder beside it or above it
+// where the game looks: in the data folder, else the first assets folder beside it or above it
 fs::path Assets() {
     std::error_code ec;
+    if (Data() != Dir()) return Data() / "assets";
     fs::path dir = Dir();
     for (int i = 0; i < 6; i++) {
         if (fs::is_directory(dir / "assets", ec)) return dir / "assets";
@@ -560,7 +566,7 @@ void LookForGame() {
         if (g_found == Found::Ready) break;
         if (IsIso(e.path()) && e.is_regular_file(ec)) g_found = std::max(g_found, LookAtIso(e.path(), error));
     }
-    if (g_found != Found::None && !songs::Converting()) songs::Load(Dir(), assets);
+    if (g_found != Found::None && !songs::Converting()) songs::Load(Data(), assets);
 }
 
 bool CanPlay() {
@@ -1146,12 +1152,12 @@ void Tools() {
     Rows([&] {
         if (tool("Back up saves", "Copies your saved games into a new folder with today's date.", "Back up now")) BackUpSaves();
         if (tool("Save backups", "Every backup made here. To go back to one, copy its E folder into the hdd folder.", "Open folder"))
-            Open(Dir() / "save backups");
-        if (tool("Saved games", "Where the game keeps its saves.", "Open folder")) Open(Dir() / "hdd");
+            Open(Data() / "save backups");
+        if (tool("Saved games", "Where the game keeps its saves.", "Open folder")) Open(Data() / "hdd");
         if (tool("Replacement textures", "Put your own images here. The game picks up changes while it runs.", "Open folder"))
-            Open(Dir() / "textures" / "replacement");
+            Open(Data() / "textures" / "replacement");
         if (tool("Desktop shortcut", "Opens this launcher from your desktop.", "Create shortcut")) MakeShortcut();
-        if (tool("Logs", "Useful when something goes wrong.", "Open folder")) Open(Dir() / "logs");
+        if (tool("Logs", "Useful when something goes wrong.", "Open folder")) Open(Data() / "logs");
         if (tool("Default settings", "Puts every setting back. Saves are not touched.", "Reset settings")) {
             g_settings = Settings{};
             g_status = "Defaults restored. Save or play to keep them.";

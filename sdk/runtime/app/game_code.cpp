@@ -124,12 +124,14 @@ std::vector<Image> Images() {
     return images;
 }
 
-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
-fs::path CodeDll(const Image& image) { return ExeDir() / (image.exe + L".dll"); }
+fs::path WorkDir(const Image& image) {
+    return (DataDir() == ExeDir() ? CompilerDir() / "work" : CacheDir(L"build")) / image.exe;
+}
+fs::path CodeDll(const Image& image) { return DataDir() / (image.exe + L".dll"); }
 // beside the DLL, so deleting the compiler folder keeps it
-fs::path StampFile(const Image& image) { return ExeDir() / (image.exe + L"_built.txt"); }
+fs::path StampFile(const Image& image) { return DataDir() / (image.exe + L"_built.txt"); }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
-fs::path CompileLog() { return ExeDir() / "logs" / "compile.log"; }
+fs::path CompileLog() { return DataDir() / "logs" / "compile.log"; }
 
 // keeps the failed step for the message the player sees; false, to return
 bool RecordFailure(const std::wstring& what) {
@@ -446,7 +448,7 @@ std::wstring Blocker(const std::vector<Target>& targets) {
             return L"The game's folder cannot be written to. Move it somewhere you can write to, such as Documents.";
     }
     ULARGE_INTEGER free{};
-    if (GetDiskFreeSpaceExW(CompilerDir().c_str(), &free, nullptr, nullptr) && free.QuadPart < kDiskNeeded)
+    if (GetDiskFreeSpaceExW(DataDir().c_str(), &free, nullptr, nullptr) && free.QuadPart < kDiskNeeded)
         return L"Preparing the game needs 1 GB of free space on the drive it is on.";
     return {};
 }
@@ -749,20 +751,90 @@ bool BuildWithWindow(std::vector<Target>& targets) {
     return ok && g_start;
 }
 
+// a line for the program that started the setup step
+void Say(const std::wstring& text) {
+    std::string line(size_t(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), nullptr, 0, nullptr, nullptr)), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), line.data(), int(line.size()), nullptr, nullptr);
+    line += "\n";
+    DWORD done = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line.data(), DWORD(line.size()), &done, nullptr);
+}
+
+// false when it failed, with the reason the last thing said
+bool BuildWithLines(std::vector<Target>& targets) {
+    if (std::wstring blocker = Blocker(targets); !blocker.empty()) {
+        Say(blocker);
+        return false;
+    }
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+    std::atomic<bool> done = false;
+    bool ok = false;
+    std::thread worker([&] {
+        ok = Build(targets);
+        done = true;
+    });
+    std::wstring last;
+    while (!done) {
+        // the last step is not the whole bar: 1 says it is over
+        wchar_t line[200];
+        swprintf(line, std::size(line), L"progress %.2f %ls", double(Fraction()) * 0.98, StageText().c_str());
+        if (line != last && g_progress.stage != Stage::Ready) Say(last = line);
+        Sleep(250);
+    }
+    worker.join();
+    SetThreadExecutionState(ES_CONTINUOUS);
+    if (ok) return true;
+    if (std::wstring tail = CompileLogTail(); !tail.empty()) Say(tail);
+    Say(L"Preparing the game failed. " + g_failure);
+    return false;
+}
+
+// one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
+class BuildLock {
+public:
+    BuildLock() : lock_(CreateMutexW(nullptr, FALSE, (std::wstring(kGame.name) + L"-GameCode").c_str())) {
+        WaitForSingleObject(lock_, INFINITE);
+    }
+    ~BuildLock() {
+        ReleaseMutex(lock_);
+        CloseHandle(lock_);
+    }
+
+private:
+    HANDLE lock_;
+};
+
 }  // namespace
 
-bool PrepareGameCode(const GameFiles& game) {
-    // one build at a time: a second copy of the game started meanwhile waits for it, then finds the DLL current
-    std::wstring mutex_name = std::wstring(kGame.name) + L"-GameCode";
-    HANDLE lock = CreateMutexW(nullptr, FALSE, mutex_name.c_str());
-    WaitForSingleObject(lock, INFINITE);
+int PrepareOnly() {
+    GameFiles game;
+    if (std::wstring refused; !FindGame(game, &refused)) {
+        Say(L"wrong-input game " + refused);
+        return 2;
+    }
+    BuildLock lock;
     std::vector<Image> images = Images();
     std::vector<Target> stale = StaleTargets(game, images);
-    for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
-    bool built = stale.empty() || BuildWithWindow(stale);
-    ReleaseMutex(lock);
-    CloseHandle(lock);
-    if (!built) return false;
+    if (stale.empty()) {
+        Say(L"progress 1 Already built");
+        return 0;
+    }
+    std::error_code ec;  // a build cut short must not look finished
+    for (const Target& target : stale) fs::remove(StampFile(*target.image), ec);
+    if (!BuildWithLines(stale)) return 1;
+    if (DataDir() != ExeDir()) fs::remove_all(CacheDir(L"build"), ec);
+    Say(L"progress 1 Ready to play");
+    return 0;
+}
+
+bool PrepareGameCode(const GameFiles& game) {
+    std::vector<Image> images = Images();
+    {
+        BuildLock lock;
+        std::vector<Target> stale = StaleTargets(game, images);
+        for (const Target& target : stale) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
+        if (!stale.empty() && !BuildWithWindow(stale)) return false;
+    }
     for (const Image& image : images)
         if (image.xbe == IMAGE_XBE && dispatch::Load(CodeDll(image))) return true;
     MessageBoxW(nullptr, L"The game's code could not be loaded, see the log in the logs folder.", kGame.title,

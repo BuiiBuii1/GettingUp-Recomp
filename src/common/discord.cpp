@@ -93,7 +93,7 @@ long long g_started = 0;        // Unix time, the same through the game's relaun
 
 // "... map:M01_HOO_Tranes_Hood_1 title:0 ...": a level runs in a process of its own, started with this
 void ReadLevel() {
-    std::ifstream f(app::ExeDir() / "hdd" / "launch.bin", std::ios::binary);
+    std::ifstream f(app::DataDir() / "hdd" / "launch.bin", std::ios::binary);
     std::string page(std::istreambuf_iterator<char>(f), {});
     size_t at = page.find(" map:");
     if (at == std::string::npos) return;

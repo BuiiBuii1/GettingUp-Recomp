@@ -24,7 +24,7 @@ std::filesystem::path CaptureFolder(const std::string& prefix) {
     std::filesystem::path root = diag::CaptureDir();
     if (root.empty()) root = "captures";
     std::error_code ec;
-    return std::filesystem::weakly_canonical(app::ExeDir() / root / (prefix + stamp), ec);
+    return std::filesystem::weakly_canonical(app::DataDir() / root / (prefix + stamp), ec);
 }
 
 void CallLog::Open(const std::filesystem::path& dir) {
