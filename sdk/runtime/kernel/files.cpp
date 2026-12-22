@@ -20,6 +20,7 @@ std::mutex g_links_lock;
 std::map<std::string, std::string> g_links;    // upper case "\??\D:" -> "\Device\CdRom0"
 std::map<std::string, fs::path> g_devices;     // upper case device -> host directory
 constexpr char kCdRom[] = "\\DEVICE\\CDROM0";
+std::map<std::string, fs::path> g_overlay;     // upper case path on D: -> the host file read in its place
 
 std::string Upper(std::string s) {
     for (char& c : s) c = char(std::toupper(uint8_t(c)));
@@ -205,6 +206,25 @@ void MountDefaults(const std::string& game_dir, const std::string& data_dir) {
     LOGI("files: D: is %s, hard disk under %s", disc ? disc->Path().string().c_str() : game_dir.c_str(), data_dir.c_str());
 }
 
+void MountOverlay(const fs::path& dir) {
+    std::lock_guard<std::mutex> lock(g_links_lock);
+    g_overlay.clear();
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code skip;
+        if (!it->is_regular_file(skip)) continue;
+        std::string key;
+        bool plain = true;  // a name outside the code page cannot be one of the disc's
+        for (const fs::path& part : it->path().lexically_relative(dir)) {
+            std::wstring w = part.wstring();
+            if (std::any_of(w.begin(), w.end(), [](wchar_t c) { return c > 0x7E; })) plain = false;
+            else key += "\\" + Upper(std::string(w.begin(), w.end()));
+        }
+        if (plain) g_overlay[key] = it->path();
+    }
+    if (!g_overlay.empty()) LOGI("files: %zu replacements in %s", g_overlay.size(), dir.string().c_str());
+}
+
 bool CreateSymbolicLink(const std::string& link, const std::string& target) {
     std::lock_guard<std::mutex> lock(g_links_lock);
     g_links[Upper(Normalize(link))] = Normalize(target);
@@ -268,6 +288,16 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     // no Xbox name holds ':', and fs::path would take "D:" as a host drive
     for (auto& part : parts)
         if (part.find(':') != std::string::npos) return {};
+    if (best->first == kCdRom && !g_overlay.empty()) {
+        std::string key;
+        for (auto& part : parts) key += "\\" + Upper(part);
+        std::error_code ec;
+        // the original again when it is deleted while the game runs
+        if (auto it = g_overlay.find(key); it != g_overlay.end() && fs::is_regular_file(it->second, ec)) {
+            LOG_FIRST(100, "files: %s from %s", key.c_str(), it->second.string().c_str());
+            return {it->second.string()};
+        }
+    }
     if (best->first == kCdRom)
         if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts)};
     return {MatchCase(best->second, parts).string()};

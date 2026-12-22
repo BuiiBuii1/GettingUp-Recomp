@@ -33,6 +33,12 @@ Supports Xbox, PlayStation and Switch controllers, with hot plugging and rumble.
 
 Button prompts for current Xbox, PS4 and PS5 controllers. They follow the controller in use, or can be chosen in the launcher.
 
+### Your Own iPod Songs
+On the launcher's iPod page, replace any song on the game's iPod with your own MP3, FLAC, WAV, M4A or WMA file and give it a title and artist. Songs are converted to the game's format (128 kbit/s WMA) into a `custom` folder. The game's own files are never changed: restore one song or all of them at any time, or switch your songs off.
+
+- The first five songs are on the iPod from the start, the others once they are found in the game.
+- Songs that also play in levels are replaced there too.
+
 ### General
 - Skip the startup logos, field of view, camera distance, FPS counter.
 - Back up saves from the launcher.

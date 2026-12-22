@@ -48,5 +48,7 @@ private:
 // D: from a disc image instead of a folder, set before Boot
 void MountDisc(std::unique_ptr<Disc> disc);
 const Disc* MountedDisc();
+// a folder laid out like D: whose files are read in place of the game's own, set before Boot; none when it is missing
+void MountOverlay(const std::filesystem::path& dir);
 
 }  // namespace kernel

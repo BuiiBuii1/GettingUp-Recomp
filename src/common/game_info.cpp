@@ -7,6 +7,7 @@
 
 #include "app/app.h"
 #include "core/input.h"
+#include "kernel/disc.h"
 
 namespace app {
 Mode CachedOutput();  // settings.cpp
@@ -59,6 +60,10 @@ const wchar_t* PromptTextures() {
     }
 }
 
+void MountSongs() {
+    if (options::custom_songs) kernel::MountOverlay(app::ExeDir() / "custom");
+}
+
 void Rumble(int, uint16_t& left, uint16_t& right) {
     if (!options::vibration) left = right = 0;
 }
@@ -81,13 +86,14 @@ const app::GameInfo app::kGame = {
                 {"skip_intros", &options::skip_intros, nullptr},
                 {"fps_counter", &options::fps_counter, nullptr},
                 {"vibration", &options::vibration, nullptr},
+                {"custom_songs", &options::custom_songs, nullptr},
                 {"button_prompts", nullptr, &options::button_prompts},
                 {"fov", nullptr, &options::fov},
                 {"camera_distance", nullptr, &options::camera_distance},
                 {"brightness", nullptr, &options::brightness}},
     .load = nullptr,                      // reads more from the settings file's toml::table
     .save = nullptr,                      // writes more into it
-    .init = nullptr,                      // after the settings load, before the window and boot
+    .init = MountSongs,                   // after the settings load, before the window and boot
     .loaded = nullptr,                    // image in memory, before its entry point runs
     .window = nullptr,                    // the game window is up
     .message = nullptr,                   // window messages first; true takes one

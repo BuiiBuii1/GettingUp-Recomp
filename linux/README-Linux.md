@@ -21,5 +21,6 @@ You need your own copy of the original Xbox game, a 64-bit processor and a graph
 
 - Saves are in the `hdd` folder and settings in `settings.toml`, both in this folder.
 - `GETTINGUP_RUNNER=wine`, `umu` or `proton` in front of `./GettingUp.sh` picks what it runs with.
+- The launcher cannot convert your own iPod songs on Linux. Do it with the launcher on a Windows PC, then copy its `custom` folder here.
 - The game needs a sound device: without any it closes at the start.
 - When something goes wrong, the newest file in `logs` tells what happened. `WINEDEBUG=fixme-all ./GettingUp.sh` shows Wine's own messages.

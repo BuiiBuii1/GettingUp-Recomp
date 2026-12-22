@@ -35,6 +35,7 @@
 #include <toml++/toml.hpp>
 
 #include "kernel/disc.h"
+#include "songs.h"
 
 IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -81,6 +82,7 @@ struct Settings {
     bool skip_intros = false;
     bool fps_counter = false;
     bool vibration = true;
+    bool custom_songs = true;
     int audio_output = 0;
     bool operator==(const Settings&) const = default;
 };
@@ -150,6 +152,7 @@ void Load() {
         flag("skip_intros", s.skip_intros);
         flag("fps_counter", s.fps_counter);
         flag("vibration", s.vibration);
+        flag("custom_songs", s.custom_songs);
     } catch (const toml::parse_error&) {
         g_status = "settings.toml could not be read. Saving will replace it (the old one is kept as settings.toml.bad).";
         g_status_bad = true;
@@ -186,6 +189,7 @@ bool Save() {
     t.insert_or_assign("skip_intros", s.skip_intros);
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("vibration", s.vibration);
+    t.insert_or_assign("custom_songs", s.custom_songs);
     t.insert_or_assign("audio_output", s.audio_output);
     // written beside the real file and renamed over it, so a failure keeps the old settings
     fs::path tmp = SettingsFile();
@@ -404,7 +408,8 @@ int PadSet() {
 }
 
 int g_page = 0;
-constexpr const char* kPages[] = {"Home", "Display", "Graphics", "Controls", "Game", "Tools"};
+constexpr const char* kPages[] = {"Home", "Display", "Graphics", "Controls", "Game", "iPod", "Tools"};
+constexpr int kIpodPage = 5;
 bool g_play_asked = false;
 
 void UpdatePads(bool focused) {
@@ -494,7 +499,7 @@ struct Install {
     std::atomic<uint64_t> copied = 0, total = 0;
     std::string error;  // for the thread's owner once done is set; empty when the game is in place
 } g_install;
-enum class Source { None, Iso, Folder } g_pick = Source::None;  // a dialog to open between frames
+enum class Source { None, Iso, Folder, Song } g_pick = Source::None;  // a dialog to open between frames
 
 bool IsIso(const fs::path& path) { return !_wcsicmp(path.extension().c_str(), L".iso"); }
 
@@ -552,10 +557,16 @@ void LookForGame() {
         if (g_found == Found::Ready) break;
         if (IsIso(e.path()) && e.is_regular_file(ec)) g_found = std::max(g_found, LookAtIso(e.path(), error));
     }
+    if (g_found != Found::None && !songs::Converting()) songs::Load(Dir(), assets);
 }
 
 bool CanPlay() {
     if (g_install.running) return false;
+    if (songs::Converting()) {
+        g_status = "Your song is still being converted. Play when it is done.";
+        g_status_bad = false;
+        return false;
+    }
     LookForGame();
     if (g_found != Found::None) return true;
     g_status = "Choose your copy of the game first.";
@@ -695,6 +706,26 @@ void UpdateInstall() {
     g_look_again = false;
 }
 
+int g_slot = 1;  // the song chosen on the iPod page
+
+// the game holds the files it plays open
+bool SongsFree() {
+    if (!GameRunning()) return true;
+    g_status = "Close the game first, then change its songs.";
+    g_status_bad = true;
+    return false;
+}
+void Told(const std::string& error, const std::string& good) {
+    g_status = error.empty() ? good : error;
+    g_status_bad = !error.empty();
+}
+void ReplaceSong(const fs::path& from) {
+    if (songs::Converting() || !SongsFree()) return;
+    g_status.clear();
+    g_status_bad = false;
+    songs::Replace(g_slot, from);
+}
+
 void OpenPick() {
     using Microsoft::WRL::ComPtr;
     Source pick = g_pick;
@@ -708,6 +739,10 @@ void OpenPick() {
         dialog->GetOptions(&options);
         dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
         dialog->SetTitle(L"Choose the folder with default.xbe in it");
+    } else if (pick == Source::Song) {
+        const COMDLG_FILTERSPEC types[] = {{L"Music", L"*.mp3;*.flac;*.wav;*.m4a;*.aac;*.wma"}, {L"All files", L"*.*"}};
+        dialog->SetFileTypes(UINT(std::size(types)), types);
+        dialog->SetTitle(L"Choose a song for the iPod");
     } else {
         const COMDLG_FILTERSPEC types[] = {{L"Xbox disc image", L"*.iso"}, {L"All files", L"*.*"}};
         dialog->SetFileTypes(UINT(std::size(types)), types);
@@ -715,7 +750,8 @@ void OpenPick() {
     }
     wchar_t* path = nullptr;
     if (FAILED(dialog->Show(g_hwnd)) || FAILED(dialog->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) return;
-    StartInstall(path);
+    if (pick == Source::Song) ReplaceSong(path);
+    else StartInstall(path);
     CoTaskMemFree(path);
 }
 
@@ -963,6 +999,136 @@ void Game() {
     Muted("Volume, subtitles and camera inversion are in the game's own options menu.");
 }
 
+void SongList() {
+    for (const songs::Song& s : songs::All()) {
+        ImVec2 at = ImGui::GetCursorScreenPos(), size(ImGui::GetContentRegionAvail().x, 44 * g_scale);
+        ImGui::PushID(s.number);
+        if (ImGui::InvisibleButton("##song", size)) g_slot = s.number;
+        bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+        ImGui::PopID();
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        ImVec2 end(at.x + size.x, at.y + size.y);
+        bool on = s.number == g_slot;
+        if (on) d->AddRectFilled(at, end, IM_COL32(70, 42, 14, 255), 5 * g_scale);
+        else if (lit) d->AddRectFilled(at, end, IM_COL32(50, 50, 55, 255), 5 * g_scale);
+        if (s.own) d->AddCircleFilled(ImVec2(at.x + 14 * g_scale, at.y + size.y / 2), 4 * g_scale, kOrange);
+        float x = at.x + 28 * g_scale;
+        d->PushClipRect(at, ImVec2(end.x - 8 * g_scale, end.y), true);
+        d->AddText(ImVec2(x, at.y + 3 * g_scale), s.own ? IM_COL32(255, 190, 120, 255) : IM_COL32(238, 236, 231, 255), s.own_title.c_str());
+        d->AddText(g_small, g_small->FontSize, ImVec2(x, at.y + 23 * g_scale), IM_COL32(160, 158, 154, 255),
+                   s.own_artist.empty() ? "No artist" : s.own_artist.c_str());
+        d->PopClipRect();
+    }
+}
+
+void SongPanel(const songs::Song& s) {
+    static char title[songs::kMaxText + 1], artist[songs::kMaxText + 1];
+    static std::string shown;  // what the boxes were filled from
+    ImVec2 wide(-1, 40 * g_scale);
+    Section(s.own ? "Your song" : "Original song");
+    if (songs::Converting()) {
+        ImGui::TextUnformatted("Converting your song...");
+        ImGui::Dummy(ImVec2(0, 4 * g_scale));
+        char percent[16];
+        std::snprintf(percent, sizeof percent, "%d%%", songs::Percent());
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, kOrange);
+        ImGui::ProgressBar(float(songs::Percent()) / 100.0f, ImVec2(-1, 26 * g_scale), percent);
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, 6 * g_scale));
+        if (ImGui::Button("Cancel", wide)) songs::Cancel();
+        return;
+    }
+    if (s.own) {
+        std::string now = std::to_string(s.number) + "\n" + s.own_title + "\n" + s.own_artist;
+        if (shown != now) {
+            std::snprintf(title, sizeof title, "%s", s.own_title.c_str());
+            std::snprintf(artist, sizeof artist, "%s", s.own_artist.c_str());
+            shown = now;
+        }
+        ImGui::PushID(s.number);
+        bool done = false;
+        Muted("Title");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputText("##title", title, sizeof title);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        Muted("Artist");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputText("##artist", artist, sizeof artist);
+        done |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::PopID();
+        if (done) {
+            if (SongsFree()) Told(songs::Rename(s.number, title, artist), "Song name saved.");
+            shown.clear();  // the boxes show what was kept
+        }
+        Muted(("In place of: " + s.title + (s.artist.empty() ? "" : ", " + s.artist)).c_str());
+        if (!s.from.empty()) Muted(("Made from: " + s.from).c_str());
+    } else {
+        ImGui::TextWrapped("%s", s.title.c_str());
+        Muted(s.artist.c_str());
+    }
+    Muted(s.number <= songs::kUnlocked ? "On the iPod from the start." : "Locked until you find it in the game. The first five songs are always there.");
+    ImGui::Dummy(ImVec2(0, 8 * g_scale));
+    ImGui::PushStyleColor(ImGuiCol_Button, kOrange);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(255, 156, 60, 255));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(214, 110, 12, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+    if (ImGui::Button(s.own ? "Choose another file" : "Replace with my song", wide) && SongsFree()) g_pick = Source::Song;
+    ImGui::PopStyleColor(4);
+    if (s.own) {
+        ImGui::Dummy(ImVec2(0, 2 * g_scale));
+        if (ImGui::Button("Restore original", wide) && SongsFree()) Told(songs::Restore(s.number), "\"" + s.title + "\" is back.");
+    } else {
+        Muted("MP3, FLAC, WAV, M4A or WMA. You can also drop the file onto this window.");
+    }
+}
+
+void Ipod() {
+    if (g_found == Found::None) {
+        ImGui::TextWrapped("Set up the game on the Home page first.");
+        return;
+    }
+    Settings& set = g_settings;
+    int own = 0;
+    for (const songs::Song& s : songs::All()) own += s.own;
+    Rows([&] {
+        Toggle("Use my songs", "Off plays the original music and keeps your songs for later.", set.custom_songs);
+        std::string count = own ? std::to_string(own) + (own == 1 ? " song is" : " songs are") + " yours. The game's own files are never changed."
+                                : "All songs are the originals. The game's own files are never changed.";
+        Row("Back to default", count.c_str());
+        ImGui::BeginDisabled(!own || songs::Converting());
+        if (ImGui::Button("Restore all originals", ImVec2(-1, 34 * g_scale)) && SongsFree()) ImGui::OpenPopup("restore");
+        ImGui::EndDisabled();
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        if (ImGui::BeginPopup("restore")) {
+            ImGui::Dummy(ImVec2(0, 4 * g_scale));
+            ImGui::Text("Restore all the original songs?");
+            Muted("This removes your converted songs and their names.\nThe files you made them from are kept.");
+            ImGui::Dummy(ImVec2(0, 8 * g_scale));
+            if (ImGui::Button("Restore all", ImVec2(150 * g_scale, 36 * g_scale))) {
+                Told(songs::RestoreAll(), "All the original songs are back.");
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine(0, 10 * g_scale);
+            if (ImGui::Button("Keep my songs", ImVec2(150 * g_scale, 36 * g_scale))) ImGui::CloseCurrentPopup();
+            ImGui::SetItemDefaultFocus();
+            ImGui::EndPopup();
+        }
+        RowEnd();
+    });
+    ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    float gap = 20 * g_scale, wide = ImGui::GetContentRegionAvail().x;
+    if (ImGui::BeginChild("songs", ImVec2(wide * 0.56f, 0), ImGuiChildFlags_NavFlattened)) SongList();
+    ImGui::EndChild();
+    ImGui::SameLine(0, gap);
+    if (ImGui::BeginChild("song", ImVec2(0, 0), ImGuiChildFlags_NavFlattened))
+        for (const songs::Song& s : songs::All())
+            if (s.number == g_slot) {
+                SongPanel(s);
+                break;
+            }
+    ImGui::EndChild();
+}
+
 void Tools() {
     auto tool = [](const char* name, const char* help, const char* action) {
         Row(name, help);
@@ -1059,7 +1225,7 @@ void Frame() {
     ImGui::SetCursorPos(ImVec2(side + edge, top));
     ImGui::PushID(g_page);
     if (ImGui::BeginChild("page", ImVec2(vp->Size.x - side - edge * 2, vp->Size.y - top - foot), ImGuiChildFlags_NavFlattened)) {
-        static void (*const kDraw[])() = {Home, Display, Graphics, Controls, Game, Tools};
+        static void (*const kDraw[])() = {Home, Display, Graphics, Controls, Game, Ipod, Tools};
         kDraw[g_page]();
     }
     ImGui::EndChild();
@@ -1218,7 +1384,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_DROPFILES: {
             wchar_t path[1024];
-            if (DragQueryFileW(HDROP(wp), 0, path, UINT(std::size(path))) && g_found == Found::None) StartInstall(path);
+            if (DragQueryFileW(HDROP(wp), 0, path, UINT(std::size(path)))) {
+                if (g_found == Found::None) StartInstall(path);
+                else if (g_page == kIpodPage) ReplaceSong(path);
+            }
             DragFinish(HDROP(wp));
             return 0;
         }
@@ -1298,6 +1467,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         OpenPick();
         UpdateInstall();
+        if (std::string error; songs::Update(error)) {
+            if (songs::Cancelled()) Told("", "Cancelled. Nothing was changed.");
+            else Told(error, "Your song is on the iPod.");
+        }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         UpdatePads(GetForegroundWindow() == g_hwnd);
@@ -1312,6 +1485,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
     g_install.cancel = true;
     if (g_install.thread.joinable()) g_install.thread.join();
+    songs::Stop();
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
