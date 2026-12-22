@@ -33,5 +33,9 @@ if errorlevel 8 exit /b 1
 for %%f in ("%OUT%\%GAME_EXE%.exe" "%OUT%\%GAME_EXE%Launcher.exe" "%OUT%\dxcompiler.dll" "%OUT%\dxil.dll" README.md recomplauncher.json "%SDK%\THIRD_PARTY.txt" "%D3DCOMPILER%" "%VCRUNTIME%\msvcp140.dll" "%VCRUNTIME%\vcruntime140.dll" "%VCRUNTIME%\vcruntime140_1.dll") do copy /y "%%~f" "%STAGE%\" >nul || (echo could not copy %%~f & exit /b 1)
 copy /y "%SDK%\LICENSE" "%STAGE%\SDK-LICENSE.txt" >nul || exit /b 1
 rem the tar that comes with Windows writes zip files too
-"%SystemRoot%\System32\tar.exe" -a -c -f "%ZIP%" -C "%STAGE%" . || exit /b 1
+rem by name and not as ".", which would put "./" before every name in the zip: programs look for recomplauncher.json
+setlocal enabledelayedexpansion
+set "NAMES="
+for /f "delims=" %%f in ('dir /b "%STAGE%"') do set NAMES=!NAMES! "%%f"
+"%SystemRoot%\System32\tar.exe" -a -c -f "%ZIP%" -C "%STAGE%" !NAMES! || exit /b 1
 echo %ZIP% written
