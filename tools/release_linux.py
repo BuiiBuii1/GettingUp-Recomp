@@ -1,4 +1,4 @@
-"""Writes GettingUp-v<VERSION>-Linux-x86_64.tar.gz from the folder release.bat gathered, with the start script for Wine and Proton.
+"""Writes GettingUp-Linux.tar.gz from the folder release.bat gathered, with the start script for Wine and Proton.
 
 Run release.bat first. Python writes the archive because Windows' tar cannot mark the script as a program.
 """
@@ -32,8 +32,7 @@ def add_file(tar: tarfile.TarFile, name: str, data: bytes) -> None:
 def main() -> None:
     if not (STAGE / "GettingUpLauncher.exe").exists():
         raise SystemExit(f"{STAGE} is not there: run release.bat first")
-    version = (ROOT / "VERSION").read_text().strip()
-    out = ROOT / f"GettingUp-v{version}-Linux-x86_64.tar.gz"
+    out = ROOT / "GettingUp-Linux.tar.gz"
 
     def plain(info: tarfile.TarInfo) -> tarfile.TarInfo:
         info.uid = info.gid = 0

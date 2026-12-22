@@ -2,8 +2,8 @@
 set "GAME_EXE=GettingUp"
 cd /d "%~dp0"
 set "OUT=out\build\release"
-set /p VERSION=<VERSION
-set "ZIP=%GAME_EXE%-v%VERSION%-Windows-x64.zip"
+rem the same names in every release: RecompLauncher finds the downloads by them
+set "ZIP=%GAME_EXE%.zip"
 set "D3DCOMPILER=%ProgramFiles(x86)%\Windows Kits\10\Redist\D3D\x64\d3dcompiler_47.dll"
 if not exist "%D3DCOMPILER%" (echo d3dcompiler_47.dll not found: install the Windows SDK from the Visual Studio Installer & exit /b 1)
 rem the Visual C++ runtime beside the executable, so a fresh Windows install needs nothing more

@@ -28,7 +28,7 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 
 ### Windows
 
-1. Download the file ending in `Windows-x64.zip` from the [latest release](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest) and unpack it into a folder of its own.
+1. Download `GettingUp.zip` from the [latest release](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest) and unpack it into a folder of its own.
 2. Open `GettingUpLauncher.exe` and choose your copy of the game: a disc image (`.iso`) or a folder with the extracted files.
 3. Wait while the game is prepared for your PC. This happens once and can take a few minutes. Then play.
 
@@ -36,7 +36,7 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 
 ### Linux and Steam Deck (beta)
 
-The file ending in `.AppImage` is for desktop Linux, the one ending in `.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
+`GettingUp-x86_64.AppImage` is for desktop Linux, `GettingUp-Linux.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
 
 ### What your PC needs
 

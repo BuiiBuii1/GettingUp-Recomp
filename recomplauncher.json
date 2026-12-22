@@ -27,7 +27,7 @@
   "prepare": {
     "program": [
       "GettingUp.exe",
-      "GettingUp-Linux-x86_64.AppImage",
+      "GettingUp-x86_64.AppImage",
       "GettingUp.sh"
     ],
     "args": [
@@ -46,7 +46,7 @@
   "start": {
     "program": [
       "GettingUp.exe",
-      "GettingUp-Linux-x86_64.AppImage",
+      "GettingUp-x86_64.AppImage",
       "GettingUp.sh"
     ],
     "args": [
