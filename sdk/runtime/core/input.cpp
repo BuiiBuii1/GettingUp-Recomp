@@ -190,9 +190,14 @@ void UpdatePads() {
     uint64_t now = SDL_GetTicks();
     if (!g_sdl || now == last) return;
     last = now;
-    SDL_PumpEvents();
     SDL_Event e;
+#ifdef _WIN32
+    SDL_PumpEvents();
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
+#else
+    SDL_UpdateGamepads();  // the window's events are the main thread's
+    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED) == 1) {
+#endif
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
@@ -284,7 +289,11 @@ void KeepPortsForRelaunch() {
         text += "\n";
     }
     for (const Device& d : g_unused) text += d.key + "\n";
+#ifdef _WIN32
     _putenv_s(kPortsVariable, text.c_str());
+#else
+    setenv(kPortsVariable, text.c_str(), 1);
+#endif
 }
 
 PadKind KindOnPort(int port) { return port >= 0 && port < 4 ? g_kinds[port].load() : PadKind::None; }

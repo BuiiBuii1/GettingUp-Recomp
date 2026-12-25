@@ -20,7 +20,11 @@
 
 #include <imgui.h>
 #include <backends/imgui_impl_vulkan.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_win32.h>
+#else
+#include "host.h"
+#endif
 
 #include "app/app.h"
 #include "core/diag.h"
@@ -862,7 +866,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     guest_h_ = height;
     HWND hwnd = static_cast<HWND>(app::Window());
     if (!LoadVulkan()) {
-        LOGE("vulkan: vulkan-1.dll not found");
+        LOGE("vulkan: the Vulkan loader was not found");
         return false;
     }
     if (!CreateInstance() || !CreateSurface(hwnd) || !PickDevice() || !CreateDevice()) return false;
@@ -950,7 +954,17 @@ bool VulkanBackend::CreateInstance() {
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     ai.pApplicationName = app::kGame.log;
     ai.apiVersion = VK_API_VERSION_1_3;
+#ifdef _WIN32
     std::vector<const char*> extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    uint32_t count = 0;
+    const char* const* names = nullptr;
+    if (!host::VulkanExtensions(names, count)) {
+        LOGE("vulkan: no window system it can draw to");
+        return false;
+    }
+    std::vector<const char*> extensions(names, names + count);
+#endif
     uint32_t n = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
@@ -971,10 +985,16 @@ bool VulkanBackend::CreateInstance() {
 }
 
 bool VulkanBackend::CreateSurface(HWND hwnd) {
+#ifdef _WIN32
     VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     si.hinstance = GetModuleHandleW(nullptr);
     si.hwnd = hwnd;
-    if (vkCreateWin32SurfaceKHR(instance_, &si, nullptr, &surface_) != VK_SUCCESS) {
+    bool made = vkCreateWin32SurfaceKHR(instance_, &si, nullptr, &surface_) == VK_SUCCESS;
+#else
+    (void)hwnd;
+    bool made = host::VulkanSurface(instance_, &surface_);
+#endif
+    if (!made) {
         surface_ = VK_NULL_HANDLE;
         LOGE("vulkan: no surface for the window");
         return false;
@@ -2782,7 +2802,7 @@ void VulkanBackend::CopyByDraw(Target& src_t, Target& dst_t, const CopyList& l) 
         float w = (r.x1 - r.x0) * dst_scale;
         float h = (r.y1 - r.y0) * dst_scale;
         // a Vulkan scissor starts inside the target
-        RECT scissor{std::max(LONG(x), 0L), std::max(LONG(y), 0L), std::min(LONG(x + w), LONG(dst_t.w)),
+        RECT scissor{std::max(LONG(x), LONG(0)), std::max(LONG(y), LONG(0)), std::min(LONG(x + w), LONG(dst_t.w)),
                      std::min(LONG(y + h), LONG(dst_t.h))};
         if (scissor.right <= scissor.left || scissor.bottom <= scissor.top) continue;
         SetViewport(x, y, w, h);
@@ -3121,7 +3141,11 @@ void VulkanBackend::BlitFrame(Target& t) {
 void VulkanBackend::RenderUi() {
     std::lock_guard lock(app::UiLock());
     ImGui_ImplVulkan_NewFrame();
+#ifdef _WIN32
     ImGui_ImplWin32_NewFrame();
+#else
+    host::UiNewFrame();
+#endif
     ImGui::NewFrame();
     if (app::kGame.ui) app::kGame.ui(fps_);
     ImGui::Render();

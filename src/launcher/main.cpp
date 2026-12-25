@@ -1,4 +1,5 @@
 // Settings launcher: edits settings.toml beside the game and starts it. Keys it does not know stay in the file.
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -16,6 +17,20 @@
 #include <tlhelp32.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <windows.h>
+
+#include <mutex>
+
+#include "host.h"
+#include "kernel/crypto.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -31,22 +46,33 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_dx11.h>
 #include <backends/imgui_impl_win32.h>
+#endif
 #include <toml++/toml.hpp>
 
 #include "kernel/disc.h"
 #include "common/keys.h"
 #include "songs.h"
 
+#ifdef _WIN32
 IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+#endif
 
 namespace {
 
 namespace fs = std::filesystem;
 
+#ifdef _WIN32
+constexpr bool kWindows = true;
 constexpr wchar_t kGameExe[] = L"GettingUp.exe";
 constexpr wchar_t kTitle[] = L"Getting Up - Launcher";
+#else
+constexpr bool kWindows = false;
+constexpr char kGameExe[] = "GettingUp";
+constexpr char kTitle[] = "Getting Up - Launcher";
+#endif
 constexpr int kWidth = 1080, kHeight = 700;
 
 constexpr ImU32 kOrange = IM_COL32(240, 130, 24, 255);
@@ -57,10 +83,14 @@ struct Choice {
     int value;
 };
 
-// on Linux: Vulkan runs there as it is, Direct3D through a translation layer
+// the Windows version on Linux: Vulkan runs there as it is, Direct3D through a translation layer
 bool OnWine() {
+#ifndef _WIN32
+    return true;
+#else
     static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
     return wine;
+#endif
 }
 
 // what each action's keys are, as settings.toml has them
@@ -110,7 +140,12 @@ Settings g_saved;  // as the file has them
 std::string g_status;
 bool g_status_bad = false;
 bool g_quit = false;
+#ifdef _WIN32
 HWND g_hwnd = nullptr;
+#else
+SDL_Window* g_window = nullptr;
+SDL_Renderer* g_renderer = nullptr;
+#endif
 ImFont* g_body = nullptr;
 ImFont* g_small = nullptr;
 ImFont* g_title = nullptr;
@@ -120,13 +155,23 @@ int g_refresh = 0;  // Hz
 std::pair<int, int> g_desktop;
 
 fs::path Dir() {
+#ifdef _WIN32
     wchar_t p[MAX_PATH];
     GetModuleFileNameW(nullptr, p, MAX_PATH);
     return fs::path(p).parent_path();
+#else
+    std::error_code ec;
+    static const fs::path dir = fs::read_symlink("/proc/self/exe", ec).parent_path();
+    return dir;
+#endif
 }
 // everything written: beside this program, or where the launcher that started it says, as the game does
 fs::path Data() {
+#ifdef _WIN32
     const wchar_t* given = _wgetenv(L"RECOMPLAUNCHER_DATA");
+#else
+    const char* given = std::getenv("RECOMPLAUNCHER_DATA");
+#endif
     return given && *given ? fs::path(given) : Dir();
 }
 fs::path SettingsFile() { return Data() / "settings.toml"; }
@@ -177,6 +222,7 @@ void Load() {
         for (int i = 0; i < keys::kActions; i++) s.keys[i] = keys::Text(keys::Action(i));
         flag("custom_songs", s.custom_songs);
         flag("discord", s.discord);
+        if (!kWindows) s.renderer = 2;
     } catch (const toml::parse_error&) {
         g_status = "settings.toml could not be read. Saving will replace it (the old one is kept as settings.toml.bad).";
         g_status_bad = true;
@@ -242,6 +288,7 @@ bool Save() {
     return true;
 }
 
+#ifdef _WIN32
 bool GameRunning() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return false;
@@ -262,6 +309,15 @@ void UseOwnRuntime() {
         RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Wine\\AppDefaults\\GettingUp.exe\\DllOverrides", dll, REG_SZ, order, sizeof order);
     }
 }
+#else
+bool GameRunning() {
+    std::error_code ec, skip;
+    fs::path game = Dir() / kGameExe;
+    for (auto& p : fs::directory_iterator("/proc", ec))
+        if (std::isdigit(uint8_t(p.path().filename().string()[0])) && fs::read_symlink(p.path() / "exe", skip) == game) return true;
+    return false;
+}
+#endif
 
 bool CanPlay();
 
@@ -272,6 +328,7 @@ void Play() {
         return;
     }
     if (!Save()) return;
+#ifdef _WIN32
     UseOwnRuntime();
     fs::path exe = Dir() / kGameExe;
     std::wstring line = L"\"" + exe.wstring() + L"\"";
@@ -285,9 +342,25 @@ void Play() {
     AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+#else
+    std::string exe = (Dir() / kGameExe).string();
+    pid_t game = access(exe.c_str(), X_OK) == 0 ? fork() : -1;
+    if (game == 0) {
+        setsid();  // it lives on without this one
+        syscall(SYS_close_range, 3u, ~0u, 0u);
+        if (chdir(Dir().c_str()) == 0) execl(exe.c_str(), exe.c_str(), nullptr);
+        _exit(127);
+    }
+    if (game < 0) {
+        g_status = "GettingUp could not be started. It must be in the same folder as this launcher.";
+        g_status_bad = true;
+        return;
+    }
+#endif
     g_quit = true;
 }
 
+#ifdef _WIN32
 void ListModes() {
     std::set<std::pair<int, int>> modes;
     DEVMODEW dm{};
@@ -300,6 +373,26 @@ void ListModes() {
         g_desktop = {int(dm.dmPelsWidth), int(dm.dmPelsHeight)};
     }
 }
+#else
+void ListModes() {
+    std::set<std::pair<int, int>> modes;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(g_window);
+    auto size = [](const SDL_DisplayMode& m) {
+        return std::pair<int, int>(int(std::lround(float(m.w) * m.pixel_density)), int(std::lround(float(m.h) * m.pixel_density)));
+    };
+    int n = 0;
+    if (SDL_DisplayMode** list = SDL_GetFullscreenDisplayModes(display, &n)) {
+        for (int i = 0; i < n; i++)
+            if (auto s = size(*list[i]); s.second >= 480 && s.first >= s.second) modes.insert(s);
+        SDL_free(list);
+    }
+    g_modes.assign(modes.rbegin(), modes.rend());
+    if (const SDL_DisplayMode* m = SDL_GetDesktopDisplayMode(display)) {
+        g_refresh = int(std::lround(m->refresh_rate));
+        g_desktop = size(*m);
+    }
+}
+#endif
 
 // one row: the name and what it does on the left, the control on the right
 void Row(const char* name, const char* help) {
@@ -359,14 +452,21 @@ void Slide(const char* name, const char* help, int& v, int lo, int hi, const cha
 
 // Pictures
 
+#ifdef _WIN32
 ID3D11Device* g_device = nullptr;
 
 struct Picture {
     ID3D11ShaderResourceView* view = nullptr;
 };
+#else
+struct Picture {
+    SDL_Texture* view = nullptr;
+};
+#endif
 constexpr const char* kPromptGlyphs[] = {"south", "east", "west", "north", "lb", "rb", "lt", "rt"};
 Picture g_prompts[3][std::size(kPromptGlyphs)];  // xbox, ps4, ps5
 
+#ifdef _WIN32
 Picture LoadPicture(IWICImagingFactory* wic, const fs::path& path) {
     using Microsoft::WRL::ComPtr;
     ComPtr<IWICBitmapDecoder> decoder;
@@ -392,10 +492,25 @@ Picture LoadPicture(IWICImagingFactory* wic, const fs::path& path) {
     if (SUCCEEDED(g_device->CreateTexture2D(&td, &init, &tex))) g_device->CreateShaderResourceView(tex.Get(), nullptr, &p.view);
     return p;
 }
+#else
+Picture LoadPicture(const fs::path& path) {
+    Picture p;
+    if (SDL_Surface* s = SDL_LoadPNG(path.c_str())) {
+        p.view = SDL_CreateTextureFromSurface(g_renderer, s);
+        SDL_DestroySurface(s);
+    }
+    return p;
+}
+#endif
 
 void LoadPrompts() {
+#ifdef _WIN32
     Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
+    auto load = [&](const fs::path& path) { return LoadPicture(wic.Get(), path); };
+#else
+    auto load = LoadPicture;
+#endif
     static const char* const kSets[] = {"xbox", "ps4", "ps5"};
     for (int set = 0; set < 3; set++) {
         std::error_code ec;
@@ -404,7 +519,7 @@ void LoadPrompts() {
             if (name.find("xboxtipbutton") == std::string::npos) continue;  // one size for all of them
             for (size_t i = 0; i < std::size(kPromptGlyphs); i++) {
                 Picture& p = g_prompts[set][i];
-                if (!p.view && name.rfind(std::string(kPromptGlyphs[i]) + "_", 0) == 0) p = LoadPicture(wic.Get(), file.path());
+                if (!p.view && name.rfind(std::string(kPromptGlyphs[i]) + "_", 0) == 0) p = load(file.path());
             }
         }
     }
@@ -440,20 +555,24 @@ constexpr const char* kPages[] = {"Home", "Display", "Graphics", "Controls", "Ga
 constexpr int kIpodPage = 5;
 bool g_play_asked = false;
 
-void UpdatePads(bool focused) {
-    SDL_Event e;
-    while (SDL_PollEvent(&e)) {
-        if (e.type == SDL_EVENT_GAMEPAD_ADDED && !g_pad) g_pad = SDL_OpenGamepad(e.gdevice.which);
-        if (e.type == SDL_EVENT_GAMEPAD_REMOVED && g_pad && SDL_GetGamepadID(g_pad) == e.gdevice.which) {
-            SDL_CloseGamepad(g_pad);
-            g_pad = nullptr;
-            int n = 0;
-            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
-                if (n) g_pad = SDL_OpenGamepad(ids[0]);
-                SDL_free(ids);
-            }
+void PadEvent(const SDL_Event& e) {
+    if (e.type == SDL_EVENT_GAMEPAD_ADDED && !g_pad) g_pad = SDL_OpenGamepad(e.gdevice.which);
+    if (e.type == SDL_EVENT_GAMEPAD_REMOVED && g_pad && SDL_GetGamepadID(g_pad) == e.gdevice.which) {
+        SDL_CloseGamepad(g_pad);
+        g_pad = nullptr;
+        int n = 0;
+        if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+            if (n) g_pad = SDL_OpenGamepad(ids[0]);
+            SDL_free(ids);
         }
     }
+}
+
+void UpdatePads(bool focused) {
+#ifdef _WIN32
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) PadEvent(e);
+#endif  // Linux: they come with the window's
     ImGuiIO& io = ImGui::GetIO();
     if (g_pad) io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     else io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
@@ -485,7 +604,13 @@ void UpdatePads(bool focused) {
 void Open(const fs::path& path) {
     std::error_code ec;
     fs::create_directories(path, ec);
+#ifdef _WIN32
     ShellExecuteW(g_hwnd, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#else
+    if (SDL_OpenURL(path.c_str())) return;
+    g_status = "The folder is " + path.string();
+    g_status_bad = false;
+#endif
 }
 
 void BackUpSaves() {
@@ -508,7 +633,7 @@ void BackUpSaves() {
         g_status = "The saves could not be copied: " + ec.message();
         return;
     }
-    g_status = std::string("Saves copied to save backups\\") + name;
+    g_status = std::string("Saves copied to save backups") + (kWindows ? "\\" : "/") + name;
     g_status_bad = false;
 }
 
@@ -546,7 +671,14 @@ fs::path Assets() {
 
 Found Release(std::vector<uint8_t>& xbe) {
     uint8_t digest[20];
+#ifdef _WIN32
     if (BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, xbe.data(), ULONG(xbe.size()), digest, sizeof digest)) return Found::Other;
+#else
+    alignas(8) uint8_t sha[128];
+    crypto::ShaInit(sha);
+    crypto::ShaUpdate(sha, xbe.data(), xbe.size());
+    crypto::ShaFinal(sha, digest);
+#endif
     std::string hex;
     for (uint8_t b : digest) {
         hex += "0123456789abcdef"[b >> 4];
@@ -603,6 +735,7 @@ bool CanPlay() {
     return false;
 }
 
+#ifdef _WIN32
 struct CopyState {
     uint64_t before;  // bytes of the files already copied
 };
@@ -624,6 +757,46 @@ bool CopyWhole(const fs::path& from, const fs::path& to, uint64_t before) {
     SetLastError(error);
     return false;
 }
+bool LinkWhole(const fs::path& from, const fs::path& to) { return CreateHardLinkW(to.c_str(), from.c_str(), nullptr); }
+std::string CopyError() { return "Windows error " + std::to_string(GetLastError()); }
+#else
+// under another name until it is whole
+bool CopyWhole(const fs::path& from, const fs::path& to, uint64_t before) {
+    fs::path part = to;
+    part += ".part";
+    int in = open(from.c_str(), O_RDONLY | O_CLOEXEC), out = in < 0 ? -1 : open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = out >= 0;
+    if (ok && ioctl(out, FICLONE, in) != 0) {  // a file system that shares the blocks is done at once
+        static thread_local std::vector<char> block(4 << 20);
+        for (ssize_t n; ok && (n = read(in, block.data(), block.size())) != 0;) {
+            ok = n > 0 && !g_install.cancel;
+            for (ssize_t at = 0; ok && at < n;) {
+                ssize_t w = write(out, block.data() + at, size_t(n - at));
+                ok = w > 0;
+                at += std::max<ssize_t>(w, 0);
+            }
+            if (ok) g_install.copied = before += uint64_t(n);
+        }
+    }
+    int error = errno;
+    if (in >= 0) close(in);
+    if (out >= 0 && close(out) != 0 && ok) {
+        ok = false;
+        error = errno;
+    }
+    if (ok && std::rename(part.c_str(), to.c_str()) == 0) return true;
+    if (ok) error = errno;
+    unlink(part.c_str());
+    errno = error;
+    return false;
+}
+bool LinkWhole(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    fs::create_hard_link(from, to, ec);
+    return !ec;
+}
+std::string CopyError() { return std::strerror(errno); }
+#endif
 
 std::string RoomFor(uint64_t bytes, const fs::path& dir) {
     std::error_code ec;
@@ -637,7 +810,7 @@ std::string RoomFor(uint64_t bytes, const fs::path& dir) {
 
 std::string CopyFailed() {
     if (g_install.cancel) return "Setup was cancelled.";
-    return "The game could not be copied (Windows error " + std::to_string(GetLastError()) + ").";
+    return "The game could not be copied (" + CopyError() + ").";
 }
 
 std::string InstallIso(const fs::path& iso, const fs::path& assets) {
@@ -646,7 +819,7 @@ std::string InstallIso(const fs::path& iso, const fs::path& assets) {
     if (fs::exists(to, ec)) return "There is already a game.iso in the assets folder. Move it away first.";
     g_install.total = fs::file_size(iso, ec);
     // on the same drive a second name for the same file: at once, and no room taken
-    if (CreateHardLinkW(to.c_str(), iso.c_str(), nullptr)) return {};
+    if (LinkWhole(iso, to)) return {};
     if (std::string room = RoomFor(g_install.total, assets); !room.empty()) return room;
     return CopyWhole(iso, to, 0) ? std::string() : CopyFailed();
 }
@@ -755,6 +928,7 @@ void ReplaceSong(const fs::path& from) {
     songs::Replace(g_slot, from);
 }
 
+#ifdef _WIN32
 void OpenPick() {
     using Microsoft::WRL::ComPtr;
     Source pick = g_pick;
@@ -799,6 +973,75 @@ void MakeShortcut() {
     g_status = ok ? "\"Getting Up\" is on your desktop." : "The shortcut could not be made.";
     g_status_bad = !ok;
 }
+#else
+// what the desktop's own dialog answered; it calls back when it likes, on a thread of its own
+struct Picked {
+    std::mutex lock;
+    Source source = Source::None;
+    std::string path;
+    bool failed = false;
+} g_picked;
+
+void SDLCALL PickDone(void* source, const char* const* files, int) {
+    std::lock_guard lock(g_picked.lock);
+    g_picked.failed = !files;
+    if (!files || !*files) return;
+    g_picked.source = Source(reinterpret_cast<intptr_t>(source));
+    g_picked.path = *files;
+}
+
+void OpenPick() {
+    static const SDL_DialogFileFilter kIso[] = {{"Xbox disc image", "iso;ISO"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter kMusic[] = {{"Music for the game", "wma"}, {"All files", "*"}};
+    Source pick = g_pick, got = Source::None;
+    std::string path;
+    {
+        std::lock_guard lock(g_picked.lock);
+        std::swap(got, g_picked.source);
+        path = g_picked.path;
+        if (g_picked.failed) {
+            g_status = "This desktop has no window to choose files with. Drop the file or folder onto this window instead.";
+            g_status_bad = true;
+        }
+        g_picked.failed = false;
+    }
+    if (got == Source::Song) ReplaceSong(path);
+    else if (got != Source::None) StartInstall(path);
+    g_pick = Source::None;
+    void* source = reinterpret_cast<void*>(intptr_t(pick));
+    if (pick == Source::Folder) SDL_ShowOpenFolderDialog(PickDone, source, g_window, nullptr, false);
+    if (pick == Source::Song) SDL_ShowOpenFileDialog(PickDone, source, g_window, kMusic, 2, nullptr, false);
+    if (pick == Source::Iso) SDL_ShowOpenFileDialog(PickDone, source, g_window, kIso, 2, nullptr, false);
+}
+
+// in the application menu and on the desktop, for the AppImage where this runs from one
+void MakeShortcut() {
+    const char *image = std::getenv("APPIMAGE"), *data = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
+    std::string exe = image && *image ? std::string(image) : (Dir() / "GettingUpLauncher").string(), quoted;
+    for (char c : exe) {
+        if (c == '"' || c == '`' || c == '$' || c == '\\') quoted += "\\\\";  // twice over: the value's and the command's
+        quoted += c == '%' ? "%%" : std::string(1, c);
+    }
+    fs::path menu = data && *data ? fs::path(data) : fs::path(home ? home : "") / ".local/share";
+    const char* desktop = SDL_GetUserFolder(SDL_FOLDER_DESKTOP);
+    int made = 0;
+    for (const fs::path& dir : {menu / "applications", fs::path(desktop ? desktop : "")}) {
+        if (dir.empty()) continue;
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        fs::path file = dir / "gettingup.desktop";
+        std::ofstream f(file);
+        f << "[Desktop Entry]\nType=Application\nName=Getting Up\nComment=Marc Ecko's Getting Up\nExec=\"" << quoted << "\"\nIcon="
+          << (Dir() / "gettingup.png").string() << "\nCategories=Game;\nTerminal=false\nStartupWMClass=gettingup\n";
+        if (!f.flush()) continue;
+        fs::permissions(file, fs::perms::owner_exec, fs::perm_options::add, ec);
+        made++;
+    }
+    g_status = made ? "\"Getting Up\" is in your application menu and on your desktop." : "The shortcut could not be made.";
+    g_status_bad = !made;
+}
+#endif
+
 // Pages
 
 void Resolution();
@@ -970,7 +1213,7 @@ void Display() {
         Pick("Frame rate limit", "The original runs at 60. Higher is smoother; go back to 60 if anything acts oddly.", s.fps_cap,
              {{monitor, 1}, {"30", 30}, {"60 (original)", 60}, {"90", 90}, {"120", 120}, {"144", 144}, {"165", 165}, {"240", 240}});
         Toggle("VSync", "Stops tearing. Also holds the frame rate to your monitor's.", s.vsync);
-        Toggle("HDR output", "Used only while HDR is on in Windows.", s.hdr_output);
+        if (kWindows) Toggle("HDR output", "Used only while HDR is on in Windows.", s.hdr_output);
         Slide("Brightness", "Raise it if the alleys and tunnels are too dark.", s.brightness, 50, 200, "%d%%");
     });
 }
@@ -983,10 +1226,10 @@ void Graphics() {
              {{"50% (fastest)", 50}, {"75%", 75}, {"100%", 100}, {"150%", 150}, {"200% (smooth)", 200}, {"300% (smoothest)", 300}});
         Pick("Texture filtering", "Keeps walls and floors sharp when seen at an angle.", s.anisotropic_filtering,
              {{"Original", 0}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x (sharpest)", 16}});
-        Pick("Graphics API",
+        if (kWindows) Pick("Graphics API",
              OnWine() ? "Vulkan is the best choice on Linux." : "Direct3D 12 is the most tested. Try another one if the picture has problems.", s.renderer,
              {{"Direct3D 12", 1}, {"Direct3D 11", 0}, {"Vulkan", 2}});
-        Toggle("Replacement textures", "Uses your own images from textures\\replacement, when there are any.", s.custom_textures);
+        Toggle("Replacement textures", "Uses your own images from textures/replacement, when there are any.", s.custom_textures);
         Toggle("Movie shape fix", "Shows movies in their real proportions and crops their black bars.", s.movie_fix);
     });
 }
@@ -1116,7 +1359,7 @@ void Game() {
         Toggle("Skip startup logos", "Goes straight past the legal notices and company logos.", s.skip_intros);
         Toggle("FPS counter", "Shows the frame rate in the top left corner.", s.fps_counter);
         Toggle("Discord status", "Shows your friends your level, health, skills and rep, while Discord is running.", s.discord);
-        Pick("Speakers", "Automatic follows your Windows sound device.", s.audio_output,
+        Pick("Speakers", "Automatic follows your sound device.", s.audio_output,
              {{"Automatic", 0}, {"Stereo / headphones", 1}, {"Surround 5.1", 2}, {"Mono", 3}});
     });
     ImGui::Dummy(ImVec2(0, 4 * g_scale));
@@ -1202,7 +1445,11 @@ void SongPanel(const songs::Song& s) {
         ImGui::Dummy(ImVec2(0, 2 * g_scale));
         if (ImGui::Button("Restore original", wide) && SongsFree()) Told(songs::Restore(s.number), "\"" + s.title + "\" is back.");
     } else {
+#ifdef _WIN32
         Muted("MP3, FLAC, WAV, M4A or WMA. You can also drop the file onto this window.");
+#else
+        Muted("Only songs that the launcher converted on a Windows PC work here (.wma).");
+#endif
     }
 }
 
@@ -1432,6 +1679,7 @@ void Style() {
     ImGui::GetStyle() = st;
 }
 
+#ifdef _WIN32
 // Windows' own fonts, or on Linux the like of them that Proton and the common distributions have
 constexpr const wchar_t* kTextFonts[] = {L"segoeui.ttf", L"arial.ttf", L"tahoma.ttf", L"Z:\\usr\\share\\fonts\\noto\\NotoSans-Regular.ttf",
                                          L"Z:\\usr\\share\\fonts\\truetype\\noto\\NotoSans-Regular.ttf",
@@ -1620,3 +1868,132 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     SDL_Quit();
     return 0;
 }
+#else
+ImFont* Font(const char* name, float size) {
+    ImGuiIO& io = ImGui::GetIO();
+    std::error_code ec;
+    fs::path path = Dir() / "fonts" / name;
+    if (fs::is_regular_file(path, ec))
+        if (ImFont* f = io.Fonts->AddFontFromFileTTF(path.c_str(), size * g_scale)) return f;
+    ImFontConfig c;
+    c.SizePixels = size * g_scale;
+    return io.Fonts->AddFontDefault(&c);
+}
+
+// the event as TakeKey knows it
+bool TakeEvent(const SDL_Event& e) {
+    switch (e.type) {
+        case SDL_EVENT_KEY_DOWN: return TakeKey(WM_KEYDOWN, WPARAM(host::VirtualKey(e.key)), e.key.repeat ? LPARAM(KF_REPEAT) << 16 : 0);
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            switch (e.button.button) {
+                case SDL_BUTTON_LEFT: return TakeKey(WM_LBUTTONDOWN, 0, 0);
+                case SDL_BUTTON_RIGHT: return TakeKey(WM_RBUTTONDOWN, 0, 0);
+                case SDL_BUTTON_MIDDLE: return TakeKey(WM_MBUTTONDOWN, 0, 0);
+                case SDL_BUTTON_X1: return TakeKey(WM_XBUTTONDOWN, WPARAM(XBUTTON1) << 16, 0);
+                default: return TakeKey(WM_XBUTTONDOWN, WPARAM(XBUTTON2) << 16, 0);
+            }
+        case SDL_EVENT_MOUSE_WHEEL: return e.wheel.y != 0 && TakeKey(WM_MOUSEWHEEL, WPARAM(uint16_t(e.wheel.y > 0 ? 120 : -120)) << 16, 0);
+        case SDL_EVENT_WINDOW_FOCUS_LOST: return TakeKey(WM_KILLFOCUS, 0, 0);
+        default: return false;
+    }
+}
+
+void Dropped(const char* path) {
+    if (!path) return;
+    if (g_found == Found::None) StartInstall(path);
+    else if (g_page == kIpodPage) ReplaceSong(path);
+}
+
+bool MakeWindow() {
+    SDL_SetHint(SDL_HINT_APP_ID, "gettingup");
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+    if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+    float scale = std::max(SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()), 1.0f);
+    // all of it on a small screen, such as a Steam Deck's with a large scale
+    if (SDL_Rect room; SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &room) && room.w > 0 && room.h > 0)
+        scale = std::min({scale, float(room.w) / kWidth, float(room.h - 80) / kHeight});  // 80: a title bar and a panel
+    if (!SDL_CreateWindowAndRenderer(kTitle, int(kWidth * scale), int(kHeight * scale), SDL_WINDOW_HIGH_PIXEL_DENSITY, &g_window, &g_renderer))
+        return false;
+    SDL_SetRenderVSync(g_renderer, 1);
+    if (SDL_Surface* icon = SDL_LoadPNG((Dir() / "gettingup.png").c_str())) {
+        SDL_SetWindowIcon(g_window, icon);
+        SDL_DestroySurface(icon);
+    }
+    g_scale = scale * std::max(SDL_GetWindowPixelDensity(g_window), 1.0f);
+    return true;
+}
+
+}  // namespace
+
+namespace host {
+SDL_Window* Window() { return g_window; }
+void OnMain(std::function<void()> fn) { fn(); }  // for what windows.h's stand-in asks; there is one thread with windows
+}  // namespace host
+
+int main(int argc, char** argv) {
+    // one at a time
+    int once = open(("/tmp/gettingup-launcher-" + std::to_string(getuid())).c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (once >= 0 && flock(once, LOCK_EX | LOCK_NB) != 0) return 0;
+    if (!MakeWindow()) {
+        std::fprintf(stderr, "The launcher has no window: %s\n", SDL_GetError());
+        return 1;
+    }
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    Style();
+    g_body = Font("DejaVuSans.ttf", 16.5f);
+    g_small = Font("DejaVuSans.ttf", 13);
+    g_title = Font("DejaVuSans-Bold.ttf", 42);
+    io.FontDefault = g_body;
+    if (!host::UiRendererInit(g_renderer)) return 1;
+    ListModes();
+    LoadPrompts();
+    StartPads();
+    Load();
+    LookForGame();
+    if (argc > 1 && g_found == Found::None) StartInstall(argv[1]);
+    SDL_StartTextInput(g_window);
+
+    while (!g_quit) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (TakeEvent(e)) continue;
+            host::UiEvent(e);
+            PadEvent(e);
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED) g_look_again = true;  // the files may have been put there by hand
+            if (e.type == SDL_EVENT_DROP_FILE) Dropped(e.drop.data);
+            if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) g_quit = true;
+        }
+        SDL_WindowFlags flags = SDL_GetWindowFlags(g_window);
+        if (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED)) SDL_Delay(30);
+        OpenPick();
+        UpdateInstall();
+        if (std::string error; songs::Update(error)) {
+            if (songs::Cancelled()) Told("", "Cancelled. Nothing was changed.");
+            else Told(error, "Your song is on the iPod.");
+        }
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(g_window, &w, &h);
+        host::UiSize(w, h);
+        host::UiNewFrame();
+        UpdatePads((flags & SDL_WINDOW_INPUT_FOCUS) != 0);
+        ImGui::NewFrame();
+        Frame();
+        ImGui::Render();
+        SDL_SetRenderDrawColor(g_renderer, 17, 17, 19, 255);
+        SDL_RenderClear(g_renderer);
+        host::UiRendererDraw(g_renderer);
+        SDL_RenderPresent(g_renderer);
+        SDL_Delay(4);  // no spin where vsync is missing
+    }
+    g_install.cancel = true;
+    if (g_install.thread.joinable()) g_install.thread.join();
+    songs::Stop();
+    host::UiRendererShutdown();
+    ImGui::DestroyContext();
+    SDL_Quit();
+    return 0;
+}
+#endif

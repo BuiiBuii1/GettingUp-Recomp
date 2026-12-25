@@ -7,6 +7,10 @@
 
 #include "kernel/kernel.h"
 
+#ifndef _WIN32
+#include <windows.h>
+#endif
+
 namespace kernel {
 namespace {
 
@@ -76,7 +80,7 @@ void WriteState(const std::filesystem::path& dir) {
         std::fclose(out);
     }
     WriteMemory(dir);
-    LOGR("capture: guest threads and memory into %ls", dir.c_str());
+    LOGR("capture: guest threads and memory into %ls", dir.wstring().c_str());
 }
 
 }  // namespace kernel

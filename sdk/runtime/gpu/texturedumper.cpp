@@ -7,8 +7,14 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifdef _WIN32
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include <sys/inotify.h>
+
+#include "png.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -32,7 +38,9 @@
 #include "core/log.h"
 #include "gpu/shaders.h"
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace gpu::texturedumper {
 
@@ -46,8 +54,10 @@ constexpr uint32_t kDumpDds = 1;      // texture_dump_format
 constexpr size_t kPaletteBytes = 256 * 4;
 constexpr auto kSettle = std::chrono::milliseconds(500);  // files still being copied in
 constexpr uint32_t kWatchRetry = 120;  // presents between tries while the pack folder is missing
+#ifdef _WIN32
 constexpr DWORD kPackChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+#endif
 
 using Clock = std::chrono::steady_clock;
 
@@ -67,7 +77,11 @@ struct Pack {
     fs::path pack_dir;
     fs::path dump_dir;
     std::unordered_map<uint64_t, fs::path> files;  // by the key in their names; written by Update alone
+#ifdef _WIN32
     HANDLE watch = INVALID_HANDLE_VALUE;           // changes under pack_dir
+#else
+    int watch = -1;                                // inotify's, on pack_dir and the folders in it
+#endif
     uint32_t watch_tries = 0;
     std::optional<Clock::time_point> changed;      // the last change seen, not listed yet
     std::once_flag worker;
@@ -85,7 +99,9 @@ Pack g;
 // Worker
 
 void Work() {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     for (;;) {
         std::function<void()> job;
         {
@@ -337,6 +353,7 @@ void WriteDds(const fs::path& path, const Image& img) {
     if (!out) LOGE("texture dump: %s not written", Utf8(path).c_str());
 }
 
+#ifdef _WIN32
 // PNG and other WIC files
 
 IWICImagingFactory* Wic() {
@@ -421,6 +438,34 @@ bool ReadPng(const fs::path& path, Image& img) {
     img.levels.push_back(std::move(top));
     return true;
 }
+#else
+// PNG files
+
+void WritePng(const fs::path& path, const Image& img) {
+    std::error_code ec;
+    if (fs::exists(path, ec)) return;
+    const Level& top = img.levels[0];
+    bool ok;
+    if (Uncompressed(img.format)) {
+        ok = host::WritePng(path, img.width, img.height, top.px.data(), top.pitch);
+    } else {
+        int kind = img.format == DXGI_FORMAT_BC1_UNORM ? 1 : img.format == DXGI_FORMAT_BC2_UNORM ? 2 : 3;
+        host::Picture p = host::DecodeBlocks(kind, img.width, img.height, top.px.data());
+        ok = host::WritePng(path, p.width, p.height, p.bgra.data(), p.width * 4);
+    }
+    if (!ok) LOGE("texture dump: %s not written", Utf8(path).c_str());
+}
+
+bool ReadPng(const fs::path& path, Image& img) {
+    host::Picture p;
+    if (!host::ReadPng(path, p) || !p.width || !p.height || p.width > kMaxSide || p.height > kMaxSide) return false;
+    img.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    img.width = p.width;
+    img.height = p.height;
+    img.levels.push_back({std::move(p.bgra), p.width * 4});
+    return true;
+}
+#endif
 
 // Mipmaps
 
@@ -517,6 +562,7 @@ bool LatchSettings() {
     return true;
 }
 
+#ifdef _WIN32
 // the pack folder's change handle, tried again now and then while the folder is missing; once made the pack is
 // listed at once
 void EnsureWatch() {
@@ -532,6 +578,39 @@ void NoteFolderChange(Clock::time_point now) {
     FindCloseChangeNotification(g.watch);  // the folder went away
     g.watch = INVALID_HANDLE_VALUE;
 }
+#else
+// inotify watches one folder at a time: the pack's and every one in it, looked for again when something changed
+void WatchFolders() {
+    constexpr uint32_t kChanges = IN_CREATE | IN_DELETE | IN_MOVE | IN_CLOSE_WRITE | IN_DELETE_SELF;
+    std::error_code ec;
+    if (inotify_add_watch(g.watch, g.pack_dir.c_str(), kChanges) < 0) {
+        close(g.watch);
+        g.watch = -1;
+        return;
+    }
+    fs::recursive_directory_iterator it(g.pack_dir, ec);
+    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+        if (it->is_directory(ec)) inotify_add_watch(g.watch, it->path().c_str(), kChanges);
+}
+
+void EnsureWatch() {
+    if (g.watch >= 0 || g.watch_tries++ % kWatchRetry) return;
+    g.watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (g.watch < 0) return;
+    WatchFolders();
+    if (g.watch >= 0) g.changed = Clock::time_point{};
+}
+
+void NoteFolderChange(Clock::time_point now) {
+    if (g.watch < 0) return;
+    char events[4096];
+    bool any = false;
+    while (read(g.watch, events, sizeof events) > 0) any = true;
+    if (!any) return;
+    g.changed = now;
+    WatchFolders();
+}
+#endif
 
 // lists the pack once its folder is watched, then again once its files changed and settled; true when listed
 bool UpdatePackFiles() {

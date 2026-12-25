@@ -6,8 +6,14 @@
 
 #include "kernel/kernel.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
+
+#include <csetjmp>
+#endif
 
 namespace kernel {
 
@@ -77,6 +83,7 @@ void MarkExited(Thread& t, uint32_t code) {
     SignalChanged();
 }
 
+#ifdef _WIN32
 void NameHostThread(const char* name) {
     wchar_t w[64];
     size_t i = 0;
@@ -98,6 +105,41 @@ void Spawn(std::function<void()> fn) {
     HANDLE h = ::CreateThread(nullptr, 64u << 20, entry, f, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (h) ::CloseHandle(h);
 }
+
+[[noreturn]] void EndHostThread(uint32_t code) { ::ExitThread(code); }
+#else
+void NameHostThread(const char* name) {
+    char n[16] = {};  // as long as the kernel takes
+    for (size_t i = 0; i < sizeof(n) - 1 && name[i]; i++) n[i] = name[i];
+    pthread_setname_np(pthread_self(), n);
+}
+
+// a thread that ends itself deep in guest calls leaves here at once: pthread_exit would unwind through all of them
+thread_local std::jmp_buf t_end;
+
+// recompiled code nests host frames as deep as the guest's calls, give it room
+void Spawn(std::function<void()> fn) {
+    auto* f = new std::function<void()>(std::move(fn));
+    auto entry = [](void* p) -> void* {
+        auto* run = static_cast<std::function<void()>*>(p);
+        if (setjmp(t_end) == 0) (*run)();
+        delete run;
+        return nullptr;
+    };
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 64u << 20);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    if (int error = pthread_create(&thread, &attributes, entry, f)) {
+        LOGE("threads: a thread could not be started (%d)", error);
+        delete f;
+    }
+    pthread_attr_destroy(&attributes);
+}
+
+[[noreturn]] void EndHostThread(uint32_t) { std::longjmp(t_end, 1); }
+#endif
 
 }  // namespace
 
@@ -185,7 +227,7 @@ void ExitThread(uint32_t code) {
         Unregister(t);
     }
     t_current.reset();
-    ::ExitThread(code);
+    EndHostThread(code);
 }
 
 void Resume(Thread& t) {

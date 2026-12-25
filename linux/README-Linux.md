@@ -1,37 +1,35 @@
 # Getting Up on Linux (beta)
 
-This is the Windows program with a script that runs it through Wine or Proton. It draws with Vulkan, which Linux runs as it is.
-You need your own copy of the original Xbox game, a 64-bit processor and a graphics driver with Vulkan 1.3.
+This is a native Linux program: no Wine, no Proton. It draws with Vulkan.
 
-Both downloads are the same game. Neither includes Wine: install `wine` (64-bit, version 9 or newer) from your distribution, or have Steam with Proton.
+You need your own copy of the original Xbox game, a 64-bit Intel or AMD processor, a graphics driver with Vulkan 1.3, and a distribution from 2022 or later (glibc 2.35), such as Ubuntu 22.04, Debian 12, Fedora, Arch, Linux Mint 21 or SteamOS 3.
 
 ## AppImage
 
 1. Make the AppImage executable, in its file properties or with `chmod +x`, and open it.
 2. Choose your disc image (`.iso`) or folder of extracted files. The game is prepared once, then it starts.
-3. Starting it with `--install` adds it to your application menu.
+3. **Tools > Desktop shortcut** in the launcher adds it to your application menu and desktop.
 
-The game, saves, settings and songs are in `~/.local/share/gettingup/game`. To update, open the new AppImage: they are kept. If it does not open, your system lacks FUSE: start it with `--appimage-extract-and-run`.
+The game, saves, settings and songs are in `~/.local/share/gettingup/game`. To update, open the new AppImage: they are kept, also those of the older version that ran through Wine. If it does not open, your system lacks FUSE: start it with `--appimage-extract-and-run`.
 
 ## Package (`.tar.gz`)
 
 1. Unpack it somewhere in your home folder.
-2. Run `./GettingUp.sh` and choose your disc image or folder of extracted files.
-3. `./GettingUp.sh --install` adds it to your application menu.
+2. Open `GettingUpLauncher` and choose your disc image or folder of extracted files.
+
+To update, unpack the new package over the old folder.
 
 ## Steam Deck
 
-Use the package here, Steam then runs it with Proton.
-
-1. In Desktop Mode, unpack this folder into your home folder.
-2. In Steam: **Games > Add a Non-Steam Game to My Library > Browse**, choose `GettingUpLauncher.exe`.
-3. In its **Properties > Compatibility**, force Proton Experimental.
-4. Start it once in Desktop Mode to choose your copy of the game. After that it also runs in Gaming Mode. Always start the launcher, not `GettingUp.exe`: it sets up what the game needs from Proton.
+1. In Desktop Mode, download the AppImage, make it executable, open it and choose your copy of the game.
+2. Add it to Steam: **Games > Add a Non-Steam Game to My Library > Browse**. Do not force a Proton version in its properties.
+3. After that it also runs in Gaming Mode.
 
 ## Good to know
 
 - Saves are in the `hdd` folder and settings in `settings.toml`, both in the game's folder.
-- `GETTINGUP_RUNNER=wine`, `umu` or `proton` in front of `./GettingUp.sh` or the AppImage picks what it runs with.
-- The launcher cannot convert your own iPod songs on Linux. Do it with the launcher on a Windows PC, then copy its `custom` folder here.
-- The game needs a sound device: without any it closes at the start.
-- When something goes wrong, the newest file in `logs` tells what happened. `WINEDEBUG=fixme-all ./GettingUp.sh` shows Wine's own messages.
+- `--game` starts the game without the launcher, `--game=/path/to/game.iso` with that copy, and `--folder` prints where the game's folder is (AppImage only).
+- The launcher cannot convert your own iPod songs on Linux yet. Do it with the launcher on a Windows PC, then copy its `custom` folder here.
+- There is no HDR output on Linux.
+- When something goes wrong, `logs/gettingup.log` in the game's folder tells what happened.
+- To build it yourself, see `linux/release.sh` in the source code.

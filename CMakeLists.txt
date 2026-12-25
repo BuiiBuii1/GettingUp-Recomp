@@ -1,7 +1,10 @@
 # Marc Ecko's Getting Up (original Xbox), statically recompiled
 
 cmake_minimum_required(VERSION 3.25)
-project(gettingup LANGUAGES C CXX RC)
+project(gettingup LANGUAGES C CXX)
+if(WIN32)
+    enable_language(RC)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +25,7 @@ endif()
 include(${SDK}/cmake/XbeRecomp.cmake)
 
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
-list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/(game|launcher)/")
+list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/(game|launcher|linux)/")
 
 # partitions as xbe_symbols wrote them into config/game.toml
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
@@ -39,6 +42,10 @@ endif()
 add_xbe_image(GettingUp default.xbe game.toml ${GAME_PARTITIONS} game)
 
 # settings launcher, beside the game
+if(NOT WIN32)
+    include(src/linux/launcher.cmake)
+    return()
+endif()
 set(XBE_IMGUI_CORE ${XBE_IMGUI_SOURCES})
 list(FILTER XBE_IMGUI_CORE EXCLUDE REGEX "imgui_impl_(dx12|vulkan)")
 add_executable(GettingUpLauncher WIN32 src/launcher/main.cpp src/launcher/songs.cpp src/common/keys.cpp src/launcher/app.rc ${SDK}/runtime/kernel/disc.cpp

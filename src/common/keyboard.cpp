@@ -16,6 +16,9 @@
 #include <string>
 
 #include <imgui.h>
+#ifndef _WIN32
+#include "host.h"
+#endif
 #include <toml++/toml.hpp>
 
 #include "app/app.h"
@@ -32,7 +35,7 @@ namespace {
 constexpr uint64_t kShortestMs = 50;   // a tap between two of the game's samples still counts
 constexpr uint64_t kCameraMs = 200;    // without a call to Look for this long, another camera is on
 constexpr float kRadians = 0.0018f;    // a mouse count at 100%
-constexpr UINT_PTR kTimer = 0x4B4D;
+constexpr uintptr_t kTimer = 0x4B4D;
 
 std::mutex g_lock;  // the keys: the window's thread and the game's
 struct Key {
@@ -88,6 +91,7 @@ void Release() {
 // the pointer is the game's while the mouse is in use, and the player's in the exit menu or another window
 void Capture(HWND hwnd) {
     bool want = options::keyboard_mouse && Active() && Focused() && !exit_menu::Up() && !IsIconic(hwnd);
+#ifdef _WIN32
     if (want) {
         RECT r;
         GetClientRect(hwnd, &r);
@@ -98,10 +102,14 @@ void Capture(HWND hwnd) {
         ClipCursor(nullptr);
         SetCursor(LoadCursorW(nullptr, IDC_ARROW));
     }
+#else
+    if (want != g_captured) host::CaptureMouse(want);
+#endif
     g_captured = want;
 }
 
-void MouseMoved(LPARAM lp) {
+#ifdef _WIN32
+void MouseMoved(WPARAM, LPARAM lp) {
     RAWINPUT raw;
     UINT size = sizeof raw;
     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) == UINT(-1)) return;
@@ -109,6 +117,13 @@ void MouseMoved(LPARAM lp) {
     g_dx += raw.data.mouse.lLastX;
     g_dy += raw.data.mouse.lLastY;
 }
+#else
+void MouseMoved(WPARAM wp, LPARAM lp) {
+    if (!g_captured) return;
+    g_dx += int(intptr_t(wp));
+    g_dy += int(lp);
+}
+#endif
 
 int16_t Stick(float v) { return int16_t(std::clamp(v, -1.0f, 1.0f) * 32767.0f); }
 
@@ -126,9 +141,13 @@ void Window(void* hwnd) {
     g_no_pad = input::KindOnPort(0) == input::PadKind::None;
     Prompts();  // drawn now rather than in the first frame that wants them
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+#ifdef _WIN32
     RAWINPUTDEVICE mouse{1, 2, 0, static_cast<HWND>(hwnd)};  // generic desktop, mouse
     RegisterRawInputDevices(&mouse, 1, sizeof mouse);
     SetTimer(static_cast<HWND>(hwnd), kTimer, 50, nullptr);
+#else
+    (void)hwnd;  // the host sends the mouse's movement and the timer by itself
+#endif
 }
 
 bool Message(void* window, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
@@ -160,18 +179,20 @@ bool Message(void* window, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* re
             Press(key, false);
             return false;
         }
-        case WM_INPUT: MouseMoved(lp); return false;
+        case WM_INPUT: MouseMoved(wp, lp); return false;
         case WM_KILLFOCUS: Release(); return false;
         case WM_TIMER:
             if (wp != kTimer) return false;
             Capture(hwnd);
             *result = 0;
             return true;
+#ifdef _WIN32
         case WM_SETCURSOR:
             if (LOWORD(lp) != HTCLIENT || !g_captured) return false;
             SetCursor(nullptr);
             *result = TRUE;
             return true;
+#endif
     }
     return false;
 }

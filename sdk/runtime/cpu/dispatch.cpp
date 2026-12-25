@@ -1,3 +1,4 @@
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -5,6 +6,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -19,6 +23,7 @@
 #include "kernel/kernel.h"
 #include "xdk/hle.h"
 
+#ifdef _WIN32
 #include <intrin.h>
 
 // the C runtime functions the game code DLL calls, passed on to the DLLs that have them
@@ -39,6 +44,14 @@
 #pragma comment(linker, "/EXPORT:exp2=ucrtbase.exp2")
 #pragma comment(linker, "/EXPORT:ldexp=ucrtbase.ldexp")
 #pragma comment(linker, "/EXPORT:frexp=ucrtbase.frexp")
+#else
+// the calls this executable makes into the game code: linux/game_calls.cmake lists them from its objects and writes the
+// stubs that go through these pointers
+extern "C" {
+extern const char* const x86_game_call_names[];
+extern void* x86_game_calls[];
+}
+#endif
 
 namespace {
 
@@ -66,8 +79,23 @@ namespace dispatch {
 
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
+#ifdef _WIN32
     HMODULE m = LoadLibraryW(dll.c_str());
     if (!m) return false;
+#else
+    void* m = dlopen(dll.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!m) {
+        LOGE("dispatch: %s", dlerror());
+        return false;
+    }
+    auto GetProcAddress = [](void* library, const char* name) { return dlsym(library, name); };
+    for (size_t i = 0; x86_game_call_names[i]; i++) {
+        x86_game_calls[i] = dlsym(m, x86_game_call_names[i]);
+        if (x86_game_calls[i]) continue;
+        LOGE("dispatch: the game code has no %s", x86_game_call_names[i]);
+        return false;
+    }
+#endif
     g_mappings = reinterpret_cast<const X86FuncMapping*>(GetProcAddress(m, "X86FuncMappings"));
     g_continuations = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86Continuations"));
     auto* lo = reinterpret_cast<const uint32_t*>(GetProcAddress(m, "X86CodeBase"));
@@ -239,7 +267,9 @@ void x86_trap(X86Context& ctx, uint32_t va, const char* what) {
     LOGE("guest trap at %08X: %s", va, what);
     kernel::LogGuestStack(ctx, 64);
     logx::Flush();
+#ifdef _WIN32
     __debugbreak();
+#endif
     std::abort();
 }
 

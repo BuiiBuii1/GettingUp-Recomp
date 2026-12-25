@@ -8,6 +8,12 @@
 #endif
 #include <windows.h>
 
+#ifndef _WIN32
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -138,6 +144,7 @@ uint32_t Rep() {
     return rep;
 }
 
+#ifdef _WIN32
 class Pipe {
 public:
     ~Pipe() { Close(); }
@@ -182,6 +189,59 @@ private:
     }
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
 };
+#else
+class Pipe {
+public:
+    ~Pipe() { Close(); }
+    bool Open() {
+        const char* run = nullptr;
+        for (const char* name : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"})
+            if (!run) run = std::getenv(name);
+        // Discord's own place, then those of its Flatpak and Snap packages
+        for (const char* in : {"/", "/app/com.discordapp.Discord/", "/snap.discord/"}) {
+            for (int i = 0; i < 10; i++) {
+                sockaddr_un at{};
+                at.sun_family = AF_UNIX;
+                std::string path = std::string(run ? run : "/tmp") + in + "discord-ipc-" + std::to_string(i);
+                if (path.size() >= sizeof at.sun_path) return false;
+                std::memcpy(at.sun_path, path.c_str(), path.size());
+                pipe_ = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                if (pipe_ >= 0 && connect(pipe_, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0) return true;
+                Close();
+            }
+        }
+        return false;
+    }
+    void Close() {
+        if (pipe_ >= 0) close(pipe_);
+        pipe_ = -1;
+    }
+    bool Send(uint32_t op, const std::string& text) {
+        uint32_t head[2] = {op, uint32_t(text.size())};
+        std::string all(reinterpret_cast<const char*>(head), sizeof head);
+        all += text;
+        return send(pipe_, all.data(), all.size(), MSG_NOSIGNAL) == ssize_t(all.size());
+    }
+    // what Discord said, op -1 for nothing yet; false when it hung up.
+    bool Receive(int& op, std::string& text) {
+        op = -1;
+        pollfd ready{pipe_, POLLIN, 0};
+        if (poll(&ready, 1, 0) <= 0) return true;
+        uint32_t head[2];
+        constexpr uint32_t kLongest = 1 << 16;
+        if (!Read(head, sizeof head) || head[1] > kLongest) return false;
+        text.resize(head[1]);
+        op = int(head[0]);
+        return Read(text.data(), head[1]);
+    }
+
+private:
+    bool Read(void* out, uint32_t size) {
+        return !size || recv(pipe_, out, size, MSG_WAITALL) == ssize_t(size);
+    }
+    int pipe_ = -1;
+};
+#endif
 
 enum Op { kHandshake, kFrame, kHangUp, kPing, kPong };
 

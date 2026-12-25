@@ -1,22 +1,26 @@
 #include "common/key_prompts.h"
 
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <string>
+
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 
 #include <objidl.h>
-
-#include <algorithm>
-#include <fstream>
-#include <iterator>
-#include <map>
-#include <string>
 namespace Gdiplus {  // its headers want these as macros
 using std::max;
 using std::min;
 }  // namespace Gdiplus
 #include <gdiplus.h>
+#else
+#include "linux/canvas.h"
+#endif
 
 #include "app/app.h"
 #include "common/keys.h"
@@ -27,7 +31,11 @@ namespace key_prompts {
 namespace {
 
 namespace fs = std::filesystem;
+#ifdef _WIN32
 using namespace Gdiplus;
+#else
+using namespace canvas;
+#endif
 
 constexpr int kSize = 256, kGrid = 32;  // pixels, and the game's own
 const Color kInk(255, 10, 10, 12), kCap(255, 237, 238, 241), kText(255, 23, 24, 27), kOrange(255, 240, 130, 24);
@@ -47,6 +55,7 @@ std::string KeyFor(const std::string& glyph, bool menu) {
     return keys::Name(keys::Bound(it->second)[0]);
 }
 
+#ifdef _WIN32
 void Box(GraphicsPath& path, REAL x, REAL y, REAL w, REAL h, REAL r) {
     REAL d = 2 * r;
     path.AddArc(x, y, d, d, 180, 90);
@@ -81,22 +90,34 @@ void Label(Graphics& g, const std::wstring& text, REAL cx, REAL cy, REAL w, REAL
     g.FillPath(&brush, &path);
 }
 
+// the part of a plain box that is inside the rounded one
+void Part(Graphics& g, const Color& c, const RectF& part, const RectF& body, REAL r) {
+    GraphicsPath path;
+    Box(path, body.X, body.Y, body.Width, body.Height, r);
+    SolidBrush brush(c);
+    g.SetClip(&path);
+    g.FillRectangle(&brush, part);
+    g.ResetClip();
+}
+#else
+void Fill(Graphics& g, const Color& c, REAL x, REAL y, REAL w, REAL h, REAL r) { g.Fill(c, {x, y, w, h}, r, {x, y, w, h}, r); }
+void Part(Graphics& g, const Color& c, const RectF& part, const RectF& body, REAL r) { g.Fill(c, part, 0, body, r); }
+void Label(Graphics& g, const std::wstring& text, REAL cx, REAL cy, REAL w, REAL h) { g.Text(text, kText, cx, cy, w, h); }
+#endif
+
 // a mouse with the part that is meant in orange
 void Mouse(Graphics& g, const std::string& key, const RectF& box) {
     REAL h = box.Height, w = h * 0.72f, x = box.X + (box.Width - w) / 2, y = box.Y;
     Fill(g, kInk, x, y, w, h, w / 2 - 0.1f);
     Fill(g, kCap, x + 1, y + 1, w - 2, h - 2, w / 2 - 1.1f);
-    GraphicsPath body;
-    Box(body, x + 1, y + 1, w - 2, h - 2, w / 2 - 1.1f);
-    SolidBrush orange(kOrange), ink(kInk);
-    g.SetClip(&body);
+    RectF body{x + 1, y + 1, w - 2, h - 2};
+    auto part = [&](const Color& c, REAL px, REAL py, REAL pw, REAL ph) { Part(g, c, {px, py, pw, ph}, body, w / 2 - 1.1f); };
     REAL half = x + w / 2, top = h * 0.46f;
-    if (key == "Mouse Left") g.FillRectangle(&orange, x, y, w / 2, top);
-    if (key == "Mouse Right") g.FillRectangle(&orange, half, y, w / 2, top);
-    if (key == "Mouse") g.FillRectangle(&orange, x, y + top, w, h - top);
-    g.FillRectangle(&ink, x, y + top - 0.4f, w, 0.8f);
-    g.FillRectangle(&ink, half - 0.4f, y, 0.8f, top);
-    g.ResetClip();
+    if (key == "Mouse Left") part(kOrange, x, y, w / 2, top);
+    if (key == "Mouse Right") part(kOrange, half, y, w / 2, top);
+    if (key == "Mouse") part(kOrange, x, y + top, w, h - top);
+    part(kInk, x, y + top - 0.4f, w, 0.8f);
+    part(kInk, half - 0.4f, y, 0.8f, top);
     bool wheel = key == "Mouse Middle" || key == "Wheel Up" || key == "Wheel Down";
     Fill(g, kInk, half - 1.9f, y + 3.2f, 3.8f, 6.2f, 1.8f);
     if (wheel) Fill(g, kOrange, half - 1.2f, y + 3.9f, 2.4f, 4.8f, 1.1f);
@@ -125,19 +146,50 @@ RectF BoxFor(const std::string& name, const std::string& glyph) {
     return {0, 0, 22, 22};
 }
 
-bool Draw(const fs::path& to, const std::string& key, const RectF& box, const CLSID& png) {
-    Bitmap bitmap(kSize, kSize, PixelFormat32bppARGB);
-    {
-        Graphics g(&bitmap);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
-        g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        g.ScaleTransform(REAL(kSize) / kGrid, REAL(kSize) / kGrid);
-        if (key.rfind("Mouse", 0) == 0 && key != "Mouse 4" && key != "Mouse 5") Mouse(g, key, box);
-        else if (key.rfind("Wheel", 0) == 0) Mouse(g, key, box);
-        else Cap(g, key, box);
-    }
-    return bitmap.Save(to.c_str(), &png) == Ok;
+void Picture(Graphics& g, const std::string& key, const RectF& box) {
+    if (key.rfind("Mouse", 0) == 0 && key != "Mouse 4" && key != "Mouse 5") Mouse(g, key, box);
+    else if (key.rfind("Wheel", 0) == 0) Mouse(g, key, box);
+    else Cap(g, key, box);
 }
+
+#ifdef _WIN32
+class Drawing {
+public:
+    Drawing() {
+        GdiplusStartupInput input;
+        ok_ = GdiplusStartup(&token_, &input, nullptr) == Ok;
+        CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png_);
+    }
+    ~Drawing() {
+        if (ok_) GdiplusShutdown(token_);
+    }
+    bool Draw(const fs::path& to, const std::string& key, const RectF& box) {
+        if (!ok_) return false;
+        Bitmap bitmap(kSize, kSize, PixelFormat32bppARGB);
+        {
+            Graphics g(&bitmap);
+            g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+            g.ScaleTransform(REAL(kSize) / kGrid, REAL(kSize) / kGrid);
+            Picture(g, key, box);
+        }
+        return bitmap.Save(to.c_str(), &png_) == Ok;
+    }
+
+private:
+    ULONG_PTR token_ = 0;
+    bool ok_ = false;
+    CLSID png_{};
+};
+#else
+struct Drawing {
+    bool Draw(const fs::path& to, const std::string& key, const RectF& box) {
+        Graphics g(kSize, kGrid);
+        Picture(g, key, box);
+        return g.Save(to);
+    }
+};
+#endif
 
 }  // namespace
 
@@ -151,21 +203,16 @@ fs::path Make() {
     std::error_code ec;
     fs::create_directories(dir, ec);
     fs::remove(stamp, ec);
-    ULONG_PTR token = 0;
-    GdiplusStartupInput input;
-    if (GdiplusStartup(&token, &input, nullptr) != Ok) return {};
-    CLSID png{};
-    CLSIDFromString(L"{557CF406-1A04-11D3-9A73-0000F81EF32E}", &png);
+    Drawing drawing;
     int drawn = 0;
     for (auto& e : fs::directory_iterator(app::ExeDir() / "prompts" / "xbox", ec)) {
         std::string name = e.path().filename().string(), glyph = name.substr(0, name.find('_'));
         bool menu = name.find("_s-c-") != std::string::npos;
-        drawn += Draw(dir / name, KeyFor(glyph, menu), BoxFor(name, glyph), png);
+        drawn += drawing.Draw(dir / name, KeyFor(glyph, menu), BoxFor(name, glyph));
     }
-    GdiplusShutdown(token);
     if (!drawn) return {};
     std::ofstream(stamp, std::ios::binary) << want;
-    LOGR("key prompts: %d pictures in %ls", drawn, dir.c_str());
+    LOGR("key prompts: %d pictures in %ls", drawn, dir.wstring().c_str());
     return dir;
 }
 

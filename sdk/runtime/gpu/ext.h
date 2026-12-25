@@ -1,4 +1,9 @@
 #pragma once
+#ifndef _WIN32
+namespace gpu {
+inline constexpr bool g_extension = false;  // there is no Direct3D 12 for one to add to
+}
+#else
 // A game's additions to the D3D12 renderer: hooks at fixed points of the console path, none of which run without one
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -92,3 +97,4 @@ inline void SetExtension(std::unique_ptr<Extension> e) {
 }
 
 }  // namespace gpu
+#endif  // _WIN32

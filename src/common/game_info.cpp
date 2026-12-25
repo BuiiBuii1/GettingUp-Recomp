@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
 
 #include <imgui.h>
 
@@ -49,20 +50,25 @@ void Ui(double fps) {
     draw->AddText(at, IM_COL32(255, 170, 40, 255), text);
 }
 
+const wchar_t* KeyPrompts() {
+    static const std::wstring dir = keyboard::Prompts().wstring();
+    return dir.c_str();
+}
+
 // the prompt pictures for player 1's controller, in prompts\ beside the exe
 const wchar_t* PromptTextures() {
     switch (options::button_prompts) {
-        case options::kPromptsXbox: return L"prompts\\xbox";
-        case options::kPromptsPs4: return L"prompts\\ps4";
-        case options::kPromptsPs5: return L"prompts\\ps5";
+        case options::kPromptsXbox: return L"prompts/xbox";
+        case options::kPromptsPs4: return L"prompts/ps4";
+        case options::kPromptsPs5: return L"prompts/ps5";
         case options::kPromptsOriginal: return L"";
-        case options::kPromptsKeyboard: return keyboard::Prompts().c_str();
+        case options::kPromptsKeyboard: return KeyPrompts();
     }
-    if (keyboard::Active() && !keyboard::Prompts().empty()) return keyboard::Prompts().c_str();
+    if (keyboard::Active() && !keyboard::Prompts().empty()) return KeyPrompts();
     switch (input::KindOnPort(0)) {
-        case input::PadKind::PlayStation4: return L"prompts\\ps4";
-        case input::PadKind::PlayStation5: return L"prompts\\ps5";
-        default: return L"prompts\\xbox";
+        case input::PadKind::PlayStation4: return L"prompts/ps4";
+        case input::PadKind::PlayStation5: return L"prompts/ps5";
+        default: return L"prompts/xbox";
     }
 }
 

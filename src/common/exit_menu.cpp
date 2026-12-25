@@ -171,6 +171,7 @@ void Opened(const std::string& name) {
 }
 
 void LoadFonts(void*) {
+#ifdef _WIN32
     static const wchar_t* const kFonts[] = {L"seguisb.ttf", L"segoeui.ttf", L"arialbd.ttf", L"arial.ttf", L"tahoma.ttf",
                                             L"Z:\\usr\\share\\fonts\\noto\\NotoSans-Bold.ttf",
                                             L"Z:\\usr\\share\\fonts\\truetype\\noto\\NotoSans-Bold.ttf",
@@ -188,6 +189,13 @@ void LoadFonts(void*) {
         g_font = atlas->AddFontFromFileTTF(path.string().c_str(), 40);
         if (g_font) break;
     }
+#else
+    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+    ImFont* plain = atlas->AddFontDefault();  // the frame rate counter's
+    std::filesystem::path path = app::ExeDir() / "fonts" / "DejaVuSans-Bold.ttf";
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec)) g_font = atlas->AddFontFromFileTTF(path.c_str(), 36);
+#endif
     if (!g_font) g_font = plain;
 }
 

@@ -1,6 +1,8 @@
 #include "gpu/backend_common.h"
 
+#ifdef _WIN32
 #include <d3d12.h>
+#endif
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -925,8 +927,19 @@ void WriteBmp(const CaptureLog& cap, const char* name, const std::vector<uint8_t
     fclose(f);
 }
 
-app::Renderer Renderer(app::Renderer setting) { return g_extension ? app::Renderer::D3D12 : setting; }
+app::Renderer Renderer(app::Renderer setting) {
+#ifndef _WIN32
+    return app::Renderer::Vulkan;
+#endif
+    return g_extension ? app::Renderer::D3D12 : setting;
+}
 
+#ifndef _WIN32
+// Vulkan alone, on a display without HDR: no Linux desktop says yet how bright its SDR white is there
+std::unique_ptr<Backend> CreateRenderer(app::Renderer) { return CreateVulkanBackend(); }
+bool D3D12Supported() { return false; }
+const HdrDisplay& HdrWatch::Update() { return display_; }
+#else
 std::unique_ptr<Backend> CreateRenderer(app::Renderer setting) {
     switch (Renderer(setting)) {
         case app::Renderer::D3D11: return CreateD3D11Backend();
@@ -1016,6 +1029,7 @@ const HdrDisplay& HdrWatch::Update() {
          display_.paper);
     return display_;
 }
+#endif  // _WIN32
 
 bool HdrOn() { return g_hdr_on; }
 

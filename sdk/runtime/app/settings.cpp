@@ -43,8 +43,12 @@ std::filesystem::path File() { return DataDir() / kGame.settings; }
 
 // Wine and Proton run Vulkan natively and Direct3D through a translation layer
 Renderer DefaultRenderer() {
+#ifdef _WIN32
     if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) return Renderer::Vulkan;
     return gpu::D3D12Supported() ? Renderer::D3D12 : Renderer::D3D11;
+#else
+    return Renderer::Vulkan;
+#endif
 }
 
 Settings& Get() {
@@ -132,6 +136,7 @@ void LogSettings() {
         if (!line.empty()) LOGR("  %s", line.c_str());
 }
 
+#ifdef _WIN32
 Mode Desktop() {
     HMONITOR mon = MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
     MONITORINFOEXW mi{};
@@ -142,6 +147,7 @@ Mode Desktop() {
         return {dm.dmPelsWidth, dm.dmPelsHeight};
     return {uint32_t(GetSystemMetrics(SM_CXSCREEN)), uint32_t(GetSystemMetrics(SM_CYSCREEN))};
 }
+#endif  // Linux: linux/src/main.cpp
 
 Mode Output() {
     const Settings& s = Get();
@@ -149,6 +155,9 @@ Mode Output() {
     return Desktop();
 }
 
+#ifndef _WIN32
+Mode CachedOutput() { return Output(); }  // main.cpp keeps the desktop's mode at hand
+#else
 // Output for every frame: the desktop mode lookup reads the registry, so it runs again only when the resolution
 // setting or the window's monitor changes
 Mode CachedOutput() {
@@ -170,6 +179,7 @@ Mode CachedOutput() {
     }
     return mode;
 }
+#endif
 
 // asked per frame and per HUD quad: CachedOutput costs a monitor lookup, the registry only on a change
 bool Widescreen() {

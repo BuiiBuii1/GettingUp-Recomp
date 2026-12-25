@@ -8,19 +8,26 @@
 #endif
 #include <windows.h>
 
+#ifdef _WIN32
 #include <mmreg.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <thread>
 
+#ifdef _WIN32
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.MediaProperties.h>
 #include <winrt/Windows.Media.Transcoding.h>
 #include <winrt/Windows.Storage.FileProperties.h>
 #include <winrt/Windows.Storage.h>
+#else
+#include <SDL3/SDL_stdinc.h>
+#endif
 
 #include <toml++/toml.hpp>
 
@@ -68,6 +75,7 @@ Song* Find(int number) {
     return it == g_songs.end() ? nullptr : &*it;
 }
 
+#ifdef _WIN32
 std::wstring Wide(const std::string& s, UINT page) {
     std::wstring w(size_t(MultiByteToWideChar(page, 0, s.data(), int(s.size()), nullptr, 0)), 0);
     MultiByteToWideChar(page, 0, s.data(), int(s.size()), w.data(), int(w.size()));
@@ -78,6 +86,35 @@ std::string Narrow(const std::wstring& w, UINT page) {
     WideCharToMultiByte(page, 0, w.data(), int(w.size()), s.data(), int(s.size()), nullptr, nullptr);
     return s;
 }
+std::string ToWestern(const std::string& utf8) { return Narrow(Wide(utf8, CP_UTF8), 1252); }
+std::string FromWestern(const std::string& s) { return Narrow(Wide(s, 1252), CP_UTF8); }
+std::string Utf8(const fs::path& name) { return Narrow(name.wstring(), CP_UTF8); }
+#else
+// the Western code page's characters from 0x80 to 0x9F; the rest are Unicode's own numbers
+constexpr uint32_t kWestern[32] = {0x20AC, 0x81,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+                                   0x2039, 0x0152, 0x8D,   0x017D, 0x8F,   0x90,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+                                   0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D,   0x017E, 0x0178};
+std::string ToWestern(const std::string& utf8) {
+    std::string out;
+    const char* p = utf8.c_str();
+    while (uint32_t c = SDL_StepUTF8(&p, nullptr)) {
+        const uint32_t* w = std::find(std::begin(kWestern), std::end(kWestern), c);
+        if (w != std::end(kWestern)) out += char(0x80 + (w - kWestern));
+        else out += c < 0x80 || (c >= 0xA0 && c < 0x100) ? char(c) : '?';
+    }
+    return out;
+}
+std::string FromWestern(const std::string& s) {
+    std::string out;
+    for (char ch : s) {
+        uint32_t c = uint8_t(ch);
+        char utf8[4];
+        out.append(utf8, SDL_UCS4ToUTF8(c >= 0x80 && c < 0xA0 ? kWestern[c - 0x80] : c, utf8));
+    }
+    return out;
+}
+std::string Utf8(const fs::path& name) { return name.string(); }
+#endif
 
 // one line, no bracket that the game would take for the next text's name, whole characters within kMaxText
 std::string Clean(std::string s) {
@@ -97,9 +134,26 @@ std::string Clean(std::string s) {
     return s;
 }
 
+// name in the assets folder, whatever the case of its letters there
+fs::path Existing(const std::string& name) {
+    fs::path whole = g_assets / name;
+#ifndef _WIN32
+    std::error_code ec;
+    if (fs::exists(whole, ec)) return whole;
+    whole = g_assets;
+    for (const fs::path& part : fs::path(name)) {
+        fs::path next = whole / part;
+        for (auto& e : fs::directory_iterator(whole, ec))
+            if (!strcasecmp(e.path().filename().c_str(), part.c_str())) next = e.path();
+        whole = next;
+    }
+#endif
+    return whole;
+}
+
 // a text file of the game's own, from its folder or its disc image
 bool ReadOriginal(const std::string& name, std::string& out) {
-    std::ifstream f(g_assets / name, std::ios::binary);
+    std::ifstream f(Existing(name), std::ios::binary);
     if (f) {
         out.assign(std::istreambuf_iterator<char>(f), {});
         return true;
@@ -173,7 +227,7 @@ std::string WriteLists() {
             auto put = [&](const char* kind, const std::string& own) {
                 size_t begin, end;
                 if (Locate(text, kind + std::to_string(s.number), begin, end))
-                    text.replace(begin, end - begin, Narrow(Wide(own, CP_UTF8), 1252));
+                    text.replace(begin, end - begin, ToWestern(own));
             };
             put("IPOD_SONG_", s.own_title);
             put("IPOD_ARTIST_", s.own_artist);
@@ -196,11 +250,17 @@ bool IsGameMusic(const fs::path& path) {
     size_t at = head.find(std::string(kStream, 16));
     if (head.compare(0, 16, std::string(kAsf, 16)) || at == std::string::npos || at + 94 > head.size()) return false;
     if (head.find(std::string(kStream, 16), at + 1) != std::string::npos) return false;  // a second stream
-    WAVEFORMATEX w{};
+    struct {
+        uint16_t tag, channels;
+        uint32_t rate, bytes;
+        uint16_t block, bits;
+    } w;  // WAVEFORMATEX
+    static_assert(sizeof w == 16);
     std::memcpy(&w, head.data() + at + 78, 16);
-    return w.wFormatTag == 0x161 && w.nChannels == 2 && w.nSamplesPerSec == 44100 && w.nAvgBytesPerSec == 16002 && w.nBlockAlign == 5945;
+    return w.tag == 0x161 && w.channels == 2 && w.rate == 44100 && w.bytes == 16002 && w.block == 5945;
 }
 
+#ifdef _WIN32
 // none of Windows' own media interfaces are used there
 bool OnWine() { return GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr; }
 
@@ -249,8 +309,21 @@ void ReadTags(const fs::path& from, std::string& title, std::string& artist) {
         artist = Clean(winrt::to_string(tags.Artist()));
     } catch (const winrt::hresult_error&) {
     }
-    if (title.empty()) title = Clean(Narrow(from.stem().wstring(), CP_UTF8));
+    if (title.empty()) title = Clean(Utf8(from.stem()));
 }
+#else
+std::string Convert(const fs::path& from, const fs::path& to) {
+    if (IsGameMusic(from)) {  // nothing is lost to a second conversion
+        std::error_code ec;
+        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        return ec ? kCannotWrite : "";
+    }
+    return "Music cannot be converted on Linux yet. Do it with this launcher on a Windows PC and copy its custom folder here, or choose a "
+           "WMA file that is already in the game's format.";
+}
+
+void ReadTags(const fs::path& from, std::string& title, std::string&) { title = Clean(Utf8(from.stem())); }
+#endif
 
 void StopThread() {
     if (g_job.thread.joinable()) g_job.thread.join();
@@ -275,9 +348,9 @@ void Load(const fs::path& dir, const fs::path& assets) {
         s.file = kFiles[i];
         size_t begin, end;
         if (Locate(text, "IPOD_SONG_" + std::to_string(s.number), begin, end))
-            s.title = Narrow(Wide(text.substr(begin, end - begin), 1252), CP_UTF8);
+            s.title = FromWestern(text.substr(begin, end - begin));
         if (Locate(text, "IPOD_ARTIST_" + std::to_string(s.number), begin, end))
-            s.artist = Narrow(Wide(text.substr(begin, end - begin), 1252), CP_UTF8);
+            s.artist = FromWestern(text.substr(begin, end - begin));
         if (s.title.empty()) s.title = s.file;
         s.own = fs::is_regular_file(MusicFile(s), ec);
         s.own_title = s.title;
@@ -309,7 +382,9 @@ void Replace(int number, const fs::path& from) {
     g_job.percent = 0;
     g_job.cancel = g_job.done = false;
     g_job.thread = std::thread([] {
+#ifdef _WIN32
         if (!OnWine()) winrt::init_apartment();
+#endif
         std::error_code ec;
         fs::path source = fs::absolute(g_job.from, ec).make_preferred();
         fs::create_directories(Custom() / "music", ec);
@@ -342,7 +417,7 @@ bool Update(std::string& error) {
             s->own = true;
             s->own_title = g_job.title;
             s->own_artist = g_job.artist;
-            s->from = Narrow(g_job.from.filename().wstring(), CP_UTF8);
+            s->from = Utf8(g_job.from.filename());
             error = WriteLists();
         } else {
             error = kCannotWrite;

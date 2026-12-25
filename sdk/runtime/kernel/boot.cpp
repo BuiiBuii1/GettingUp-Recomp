@@ -205,6 +205,7 @@ const char* ImageExe(std::string xbe_path) {
     return nullptr;
 }
 
+#ifdef _WIN32  // Linux: linux/src/relaunch.cpp
 std::wstring HandoverEvent(unsigned long process) {
     return L"Local\\" + std::wstring(app::kGame.name) + L"Handover-" + std::to_wstring(process);
 }
@@ -266,6 +267,7 @@ void Relaunch(const char* exe) {
     }
     std::_Exit(0);
 }
+#endif
 
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);

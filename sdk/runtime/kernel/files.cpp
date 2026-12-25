@@ -11,6 +11,10 @@
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
 
+#ifndef _WIN32
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace kernel {

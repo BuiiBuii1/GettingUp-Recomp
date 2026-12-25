@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Makes GettingUp-x86_64.AppImage from GettingUp-Linux.tar.gz (release.bat, then tools/release_linux.py). On Linux, with
+# Makes GettingUp-x86_64.AppImage from GettingUp-Linux.tar.gz (linux/release.sh). On Linux, with
 # squashfs-tools and curl; on Windows in a container:
 #   docker run --rm -v "%CD%:/src" debian:trixie sh -c "apt-get update && apt-get install -y squashfs-tools curl && bash /src/linux/make-appimage.sh"
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-package=$root/GettingUp-Linux.tar.gz
-out=$root/GettingUp-x86_64.AppImage
+package=${OUT:-$root}/GettingUp-Linux.tar.gz
+out=${OUT:-$root}/GettingUp-x86_64.AppImage
 # what opens the image: AppImage's own, https://github.com/AppImage/type2-runtime
 runtime_url=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
@@ -32,6 +32,7 @@ Name=Getting Up
 Comment=Marc Ecko's Getting Up
 Exec=AppRun
 Icon=gettingup
+StartupWMClass=gettingup
 Categories=Game;
 DESKTOP
 mksquashfs "$app" "$work/image" -root-owned -noappend -no-progress -quiet -comp zstd -Xcompression-level 19 -b 1M

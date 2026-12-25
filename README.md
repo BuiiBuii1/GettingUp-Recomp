@@ -37,19 +37,24 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 
 ### Linux and Steam Deck (beta)
 
-The Linux downloads are still at [v1.3.0](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/tag/v1.3.0), without keyboard and mouse support. `GettingUp-x86_64.AppImage` is for desktop Linux, `GettingUp-Linux.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
+A native Linux version, without Wine or Proton.
+
+1. Download `GettingUp-x86_64.AppImage` from the [latest release](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest), make it executable and open it. `GettingUp-Linux.tar.gz` is the same as a folder to unpack.
+2. Choose your copy of the game, as on Windows, and wait while it is prepared.
+
+More, also for the Steam Deck, is in [the instructions](linux/README-Linux.md). It has not been tested on a real Linux PC, a real graphics card on Linux or a Steam Deck yet, so reports are very welcome.
 
 ### What your PC needs
 
-- Windows 10 or 11, 64-bit
-- A graphics card with Direct3D 12, Direct3D 11 or Vulkan 1.3
+- Windows 10 or 11, 64-bit, or a 64-bit Linux from 2022 or later
+- A graphics card with Direct3D 12, Direct3D 11 or Vulkan 1.3. On Linux: Vulkan 1.3
 - Room for the game, up to about 8 GB. A disc image on the same drive takes no extra room.
 
 ## Features
 
 **Display and graphics**
 - True widescreen that shows more of the world, with the HUD, menus and messages in their real shape
-- Fullscreen, borderless or windowed, frame rate limit, VSync, HDR output, brightness
+- Fullscreen, borderless or windowed, frame rate limit, VSync, HDR output (Windows), brightness
 - Render resolution from 50% to 300%, texture filtering, replacement textures, movies in their real proportions
 
 **Controls**
@@ -82,8 +87,8 @@ The Linux downloads are still at [v1.3.0](https://github.com/BuiiBuii1/GettingUp
 **More**
 - Field of view, camera distance, skipping the startup logos, frame rate counter
 - Save backups from the launcher
-- Discord status on Windows, which can be switched off on the launcher's Game page
-- Your own splash screen: put a `splash.png` or `splash.bmp` beside the exe
+- Discord status, which can be switched off on the launcher's Game page
+- Your own splash screen: put a `splash.png` or `splash.bmp` beside the exe (Windows)
 
 ## Questions
 
@@ -93,7 +98,7 @@ The Linux downloads are still at [v1.3.0](https://github.com/BuiiBuii1/GettingUp
 
 **It says a controller is missing, or the wrong one is player 1.** Press a button on the one you want to use. Programs that add virtual controllers, such as Moonlight, can get in the way: close them and try again.
 
-**The picture has problems, or the game closes by itself.** Try another graphics API and 100% render resolution on the launcher's Graphics page.
+**The picture has problems, or the game closes by itself.** Try 100% render resolution on the launcher's Graphics page and, on Windows, another graphics API.
 
 **Something else is wrong.** [Open an issue](https://github.com/BuiiBuii1/GettingUp-Recomp/issues) with what you did, your graphics card, and the newest file from the `logs` folder. Please never attach game files.
 
@@ -112,6 +117,9 @@ Install Visual Studio 2022 with **Desktop development with C++**, **C++ Clang to
 
 ### 4. Build the Project
 Run `build.bat`. The first build recompiles the game and takes a while. The exe is written to `out\build\release`.
+
+### Linux
+With clang 19, CMake, Ninja and SDL's build dependencies (`linux/Dockerfile` has them all): `cmake --preset linux && cmake --build --preset linux`. `linux/release.sh` and `linux/make-appimage.sh` make the downloads.
 
 ## Credits
 
