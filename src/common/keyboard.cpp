@@ -33,6 +33,7 @@ namespace keyboard {
 namespace {
 
 constexpr uint64_t kShortestMs = 50;   // a tap between two of the game's samples still counts
+constexpr uint64_t kEchoMs = 100;      // a key and the controller this close together are one press
 constexpr uint64_t kCameraMs = 200;    // without a call to Look for this long, another camera is on
 constexpr float kRadians = 0.0018f;    // a mouse count at 100%
 constexpr uintptr_t kTimer = 0x4B4D;
@@ -42,6 +43,9 @@ struct Key {
     bool down = false;
     uint64_t since = 0;
     bool spent = false;  // pressed before a menu came or went: what it means there takes another press
+    // Pressed while the controller is in use. Steam can send a mouse button or a key along with the controller's own (the
+    // right trigger clicks in a Steam Deck's desktop layout), so it counts only once the controller has stayed still.
+    bool doubted = false;
 } g_keys[keys::kCount];
 bool g_wait = false;  // what is held was pressed in the exit menu
 
@@ -70,14 +74,15 @@ bool InMenu() {
 void Press(int key, bool down) {
     if (key < 0) return;
     std::lock_guard lock(g_lock);
-    if (down && !g_keys[key].down) g_keys[key].since = GetTickCount64(), g_keys[key].spent = false;
-    g_keys[key].down = down;
-    if (down && !exit_menu::Up()) Use(true);
+    Key& k = g_keys[key];
+    if (down && !k.down) k.since = GetTickCount64(), k.spent = false, k.doubted = !Active();
+    k.down = down;
+    if (down && !k.doubted && !k.spent && !exit_menu::Up()) Use(true);
 }
 
 bool Held(int key) {
     const Key& k = g_keys[key];
-    if (k.spent) return false;
+    if (k.spent || k.doubted) return false;
     return k.down || (k.since && GetTickCount64() - k.since < kShortestMs);
 }
 
@@ -205,8 +210,11 @@ void Pad(int port, input::Pad& pad) {
     if (port != 0 || !options::keyboard_mouse) return;
     // the one used last has the prompts and the camera
     bool tilted = std::max({std::abs(int(pad.lx)), std::abs(int(pad.ly)), std::abs(int(pad.rx)), std::abs(int(pad.ry))}) > 16000;
-    if (pad.buttons || tilted || std::any_of(std::begin(pad.analog), std::end(pad.analog), [](uint8_t a) { return a > 60; }))
-        Use(false);
+    auto pressed = [&](int least) { return std::any_of(std::begin(pad.analog), std::end(pad.analog), [&](uint8_t a) { return a > least; }); };
+    static uint64_t moved = 0;  // when the controller last did anything
+    uint64_t now = GetTickCount64();
+    if (pad.buttons || tilted || pressed(10)) moved = now;
+    if (pad.buttons || tilted || pressed(60)) Use(false);
     // a controller that goes away still stops the game; the next key takes over
     if (input::KindOnPort(0) != input::PadKind::None) g_no_pad = false;
     bool menu = InMenu();
@@ -216,6 +224,14 @@ void Pad(int port, input::Pad& pad) {
     pad.connected |= Active();
 
     std::lock_guard lock(g_lock);
+    for (Key& k : g_keys) {
+        if (!k.doubted) continue;
+        if (moved + kEchoMs >= k.since) k.doubted = false, k.spent = true;
+        else if (now - k.since >= kEchoMs) {
+            k.doubted = false, k.since = now;  // a short press still counts
+            if (!exit_menu::Up()) Use(true);
+        }
+    }
     bool any = std::any_of(std::begin(g_keys), std::end(g_keys), [](const Key& k) { return k.down; });
     if (exit_menu::Up()) g_wait = true;
     else if (!any) g_wait = false;

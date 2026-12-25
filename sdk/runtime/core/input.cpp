@@ -7,6 +7,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -201,8 +202,86 @@ void UpdatePads() {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
+#ifndef _WIN32
+    // the rest, sticks above all, would fill the queue in time and leave no room for the window's
+    SDL_FlushEvents(SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_GAMEPAD_ADDED - 1);
+    SDL_FlushEvents(SDL_EVENT_GAMEPAD_REMOVED + 1, SDL_EVENT_FINGER_DOWN - 1);
+#endif
     GivePressed();
 }
+
+// a port's controller as it is now
+Pad Read(int port) {
+    Pad p;
+    p.connected = Connected(port);
+    if (SDL_Gamepad* pad = p.connected ? g_ports[port].device.pad : nullptr) {
+        constexpr SDL_GamepadButton kButtons[] = {
+            SDL_GAMEPAD_BUTTON_DPAD_UP,   SDL_GAMEPAD_BUTTON_DPAD_DOWN,  SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+            SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_START,     SDL_GAMEPAD_BUTTON_BACK,
+            SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
+        for (int i = 0; i < 8; i++) p.buttons |= uint16_t(SDL_GetGamepadButton(pad, kButtons[i]) << i);
+        // A B X Y black white
+        constexpr SDL_GamepadButton kAnalog[] = {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
+                                                 SDL_GAMEPAD_BUTTON_WEST,  SDL_GAMEPAD_BUTTON_NORTH,
+                                                 SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER};
+        for (int i = 0; i < 6; i++) p.analog[i] = SDL_GetGamepadButton(pad, kAnalog[i]) ? 0xFF : 0;
+        auto axis = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)); };
+        // 0 to 32767 into 0 to 255
+        p.analog[6] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0) >> 7);
+        p.analog[7] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0) >> 7);
+        // SDL's sticks have y down
+        // not plain negation: -32768 has no positive
+        p.lx = int16_t(axis(SDL_GAMEPAD_AXIS_LEFTX));
+        p.ly = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_LEFTY));
+        p.rx = int16_t(axis(SDL_GAMEPAD_AXIS_RIGHTX));
+        p.ry = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_RIGHTY));
+    }
+    return p;
+}
+
+// the face buttons held on any controller, as XInput's
+uint16_t FaceButtons() {
+    constexpr std::pair<SDL_GamepadButton, uint16_t> kFaceButtons[] = {
+        {SDL_GAMEPAD_BUTTON_SOUTH, 0x1000}, {SDL_GAMEPAD_BUTTON_EAST, 0x2000},
+        {SDL_GAMEPAD_BUTTON_WEST, 0x4000},  {SDL_GAMEPAD_BUTTON_NORTH, 0x8000}};
+    uint16_t held = 0;
+    auto add = [&](SDL_Gamepad* pad) {
+        for (auto [button, mask] : kFaceButtons)
+            if (pad && SDL_GetGamepadButton(pad, button)) held |= mask;
+    };
+    for (const Port& p : g_ports) add(p.device.pad);
+    for (const Device& d : g_unused) add(d.pad);
+    return held;
+}
+
+#ifndef _WIN32
+// A read can take tens of milliseconds (SDL writes to a Steam Deck's controls every 200 reads, and waits), which a title
+// that samples from a timer sees as everything let go. A thread of its own reads, and the title takes what it read last.
+constexpr uint32_t kReadMs = 4;
+std::mutex g_latest_lock;  // held for a copy only
+Pad g_latest[4];
+std::atomic<uint16_t> g_face = 0;
+std::atomic<uint32_t> g_motors[4] = {};  // left and right, for the thread to set
+
+void ReadAll() {
+    static uint32_t set[4] = {};
+    std::lock_guard lock(g_lock);
+    UpdatePads();
+    Pad now[4];
+    for (int i = 0; i < 4; i++) now[i] = Read(i);
+    g_face = FaceButtons();
+    {
+        std::lock_guard latest(g_latest_lock);
+        std::copy(std::begin(now), std::end(now), g_latest);
+    }
+    for (int i = 0; i < 4; i++) {
+        uint32_t motors = g_motors[i];
+        if (motors == set[i] || !g_ports[i].device.pad) continue;
+        set[i] = motors;
+        SDL_RumbleGamepad(g_ports[i].device.pad, uint16_t(motors >> 16), uint16_t(motors), 0);
+    }
+}
+#endif
 
 }  // namespace
 
@@ -216,69 +295,57 @@ void Init() {
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
     SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
+#ifndef _WIN32
+    SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");  // not with the window's events, which would wait as well
+#endif
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         LOGE("input: SDL failed to start, no controllers: %s", SDL_GetError());
         return;
     }
     int v = SDL_GetVersion();
     LOGI("input: SDL %d.%d.%d", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v));
-    std::lock_guard lock(g_lock);
-    g_sdl = true;
-    Restore();
-    int count = 0;
-    if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
-        for (int i = 0; i < count; i++) AddPad(ids[i]);
-        SDL_free(ids);
+    {
+        std::lock_guard lock(g_lock);
+        g_sdl = true;
+        Restore();
+        int count = 0;
+        if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
+            for (int i = 0; i < count; i++) AddPad(ids[i]);
+            SDL_free(ids);
+        }
     }
+#ifndef _WIN32
+    ReadAll();
+    std::thread([] {
+        for (;; SDL_Delay(kReadMs)) ReadAll();
+    }).detach();
+#endif
 }
 
 Pad Poll(int port) {
     Pad p;
-    {
+    if (port >= 0 && port < 4) {
+#ifdef _WIN32
         std::lock_guard lock(g_lock);
         UpdatePads();
-        p.connected = port >= 0 && port < 4 && Connected(port);
-        if (SDL_Gamepad* pad = p.connected ? g_ports[port].device.pad : nullptr) {
-            constexpr SDL_GamepadButton kButtons[] = {
-                SDL_GAMEPAD_BUTTON_DPAD_UP,   SDL_GAMEPAD_BUTTON_DPAD_DOWN,  SDL_GAMEPAD_BUTTON_DPAD_LEFT,
-                SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_START,     SDL_GAMEPAD_BUTTON_BACK,
-                SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
-            for (int i = 0; i < 8; i++) p.buttons |= uint16_t(SDL_GetGamepadButton(pad, kButtons[i]) << i);
-            // A B X Y black white
-            constexpr SDL_GamepadButton kAnalog[] = {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
-                                                     SDL_GAMEPAD_BUTTON_WEST,  SDL_GAMEPAD_BUTTON_NORTH,
-                                                     SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER};
-            for (int i = 0; i < 6; i++) p.analog[i] = SDL_GetGamepadButton(pad, kAnalog[i]) ? 0xFF : 0;
-            auto axis = [&](SDL_GamepadAxis a) { return int(SDL_GetGamepadAxis(pad, a)); };
-            // 0 to 32767 into 0 to 255
-            p.analog[6] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0) >> 7);
-            p.analog[7] = uint8_t(std::max(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0) >> 7);
-            // SDL's sticks have y down
-            // not plain negation: -32768 has no positive
-            p.lx = int16_t(axis(SDL_GAMEPAD_AXIS_LEFTX));
-            p.ly = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_LEFTY));
-            p.rx = int16_t(axis(SDL_GAMEPAD_AXIS_RIGHTX));
-            p.ry = int16_t(-1 - axis(SDL_GAMEPAD_AXIS_RIGHTY));
-        }
+        p = Read(port);
+#else
+        std::lock_guard lock(g_latest_lock);
+        p = g_latest[port];
+#endif
     }
     if (app::kGame.pad) app::kGame.pad(port, p);
     return p;
 }
 
 uint16_t HeldOnAnyController() {
-    constexpr std::pair<SDL_GamepadButton, uint16_t> kFaceButtons[] = {
-        {SDL_GAMEPAD_BUTTON_SOUTH, 0x1000}, {SDL_GAMEPAD_BUTTON_EAST, 0x2000},
-        {SDL_GAMEPAD_BUTTON_WEST, 0x4000},  {SDL_GAMEPAD_BUTTON_NORTH, 0x8000}};
+#ifdef _WIN32
     std::lock_guard lock(g_lock);
     UpdatePads();
-    uint16_t held = 0;
-    auto add = [&](SDL_Gamepad* pad) {
-        for (auto [button, mask] : kFaceButtons)
-            if (pad && SDL_GetGamepadButton(pad, button)) held |= mask;
-    };
-    for (const Port& p : g_ports) add(p.device.pad);
-    for (const Device& d : g_unused) add(d.pad);
-    return held;
+    return FaceButtons();
+#else
+    return g_face;
+#endif
 }
 
 void KeepPortsForRelaunch() {
@@ -301,8 +368,13 @@ PadKind KindOnPort(int port) { return port >= 0 && port < 4 ? g_kinds[port].load
 // the motors run until set again
 void Rumble(int port, uint16_t left, uint16_t right) {
     if (app::kGame.rumble) app::kGame.rumble(port, left, right);
+    if (port < 0 || port >= 4) return;
+#ifdef _WIN32
     std::lock_guard lock(g_lock);
-    if (port >= 0 && port < 4 && g_ports[port].device.pad) SDL_RumbleGamepad(g_ports[port].device.pad, left, right, 0);
+    if (g_ports[port].device.pad) SDL_RumbleGamepad(g_ports[port].device.pad, left, right, 0);
+#else
+    g_motors[port] = uint32_t(left) << 16 | right;
+#endif
 }
 
 }  // namespace input

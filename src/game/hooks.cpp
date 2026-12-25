@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 #include "app/app.h"
@@ -211,6 +212,22 @@ X86_FUNC(sub_000AEF70) {
     uint32_t ticks = R32(ctx.esp + 4);
     __imp__sub_000AEF70(ctx, base);
     if (!ticks) W32(pad + kSamplesDue, 0);
+}
+
+// The game samples the pads from a timer (0x217770), into a slot it clears first, and a frame (0x217080) takes what is
+// there. A frame that came in between found a cleared slot: every button let go for a tick. Now it waits for the sample.
+namespace {
+std::recursive_mutex g_sampling;  // a frame short of samples takes them itself
+}
+X86_EXTERN_FUNC(__imp__sub_00217770);
+X86_FUNC(sub_00217770) {
+    std::lock_guard lock(g_sampling);
+    __imp__sub_00217770(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_00217080);
+X86_FUNC(sub_00217080) {
+    std::lock_guard lock(g_sampling);
+    __imp__sub_00217080(ctx, base);
 }
 
 // Between two ticks the game goes on moving Trane and his pose, but the way he faces turns only with a tick (0x41370),
