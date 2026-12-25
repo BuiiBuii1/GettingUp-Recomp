@@ -42,7 +42,7 @@ A native Linux version, without Wine or Proton.
 1. Download `GettingUp-x86_64.AppImage` from the [latest release](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/latest), make it executable and open it. `GettingUp-Linux.tar.gz` is the same as a folder to unpack.
 2. Choose your copy of the game, as on Windows, and wait while it is prepared.
 
-More, also for the Steam Deck, is in [the instructions](linux/README-Linux.md). It has not been tested on a real Linux PC, a real graphics card on Linux or a Steam Deck yet, so reports are very welcome.
+More, also for the Steam Deck, is in [the instructions](linux/README-Linux.md). It has been tried on a Steam Deck, but not on other Linux PCs yet, so reports are very welcome.
 
 ### What your PC needs
 
