@@ -18,6 +18,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cwchar>
@@ -35,6 +36,7 @@
 #include <toml++/toml.hpp>
 
 #include "kernel/disc.h"
+#include "common/keys.h"
 #include "songs.h"
 
 IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -61,6 +63,14 @@ bool OnWine() {
     return wine;
 }
 
+// what each action's keys are, as settings.toml has them
+using KeyTexts = std::array<std::string, keys::kActions>;
+KeyTexts DefaultKeys() {
+    KeyTexts texts;
+    for (int i = 0; i < keys::kActions; i++) texts[i] = keys::kInfo[i].defaults;
+    return texts;
+}
+
 // the defaults are the game's own, but for a full screen at the desktop's size
 struct Settings {
     int display_mode = 1;  // kModes
@@ -82,13 +92,16 @@ struct Settings {
     bool skip_intros = false;
     bool fps_counter = false;
     bool vibration = true;
+    bool keyboard_mouse = true;
+    int mouse_sensitivity = 100;  // percent
+    KeyTexts keys = DefaultKeys();
     bool custom_songs = true;
     bool discord = true;
     int audio_output = 0;
     bool operator==(const Settings&) const = default;
 };
 
-const char* const kPromptNames[] = {"Automatic", "Xbox", "PlayStation 4", "PlayStation 5", "Original Xbox"};
+const char* const kPromptNames[] = {"Automatic", "Xbox", "PlayStation 4", "PlayStation 5", "Original Xbox", "Keyboard and mouse"};
 const char* const kModes[] = {"fullscreen", "borderless", "windowed"};
 const char* const kRenderers[] = {"d3d11", "d3d12", "vulkan"};
 
@@ -148,7 +161,8 @@ void Load() {
         number("fov", s.fov, 50, 110);
         number("camera_distance", s.camera_distance, 50, 250);
         number("audio_output", s.audio_output, 0, 3);
-        number("button_prompts", s.button_prompts, 0, 4);
+        number("button_prompts", s.button_prompts, 0, 5);
+        number("mouse_sensitivity", s.mouse_sensitivity, 10, 500);
         flag("hud_fix", s.hud_fix);
         flag("vsync", s.vsync);
         flag("hdr_output", s.hdr_output);
@@ -158,6 +172,9 @@ void Load() {
         flag("skip_intros", s.skip_intros);
         flag("fps_counter", s.fps_counter);
         flag("vibration", s.vibration);
+        flag("keyboard_mouse", s.keyboard_mouse);
+        keys::Load(t);
+        for (int i = 0; i < keys::kActions; i++) s.keys[i] = keys::Text(keys::Action(i));
         flag("custom_songs", s.custom_songs);
         flag("discord", s.discord);
     } catch (const toml::parse_error&) {
@@ -196,6 +213,9 @@ bool Save() {
     t.insert_or_assign("skip_intros", s.skip_intros);
     t.insert_or_assign("fps_counter", s.fps_counter);
     t.insert_or_assign("vibration", s.vibration);
+    t.insert_or_assign("keyboard_mouse", s.keyboard_mouse);
+    t.insert_or_assign("mouse_sensitivity", s.mouse_sensitivity);
+    for (int i = 0; i < keys::kActions; i++) t.insert_or_assign(keys::kInfo[i].key, s.keys[i]);
     t.insert_or_assign("custom_songs", s.custom_songs);
     t.insert_or_assign("discord", s.discord);
     t.insert_or_assign("audio_output", s.audio_output);
@@ -971,17 +991,105 @@ void Graphics() {
     });
 }
 
+int g_binding = -1;  // the action that waits for its new key
+
+// the new key replaces what the action had, and leaves the one that had it
+void BindKey(int key) {
+    if (key < 0 || g_binding < 0) return;
+    std::string name = keys::Name(key);
+    for (std::string& text : g_settings.keys) {
+        std::string rest;
+        for (size_t at = 0; at < text.size();) {
+            size_t end = std::min(text.find('|', at), text.size());
+            if (std::string one = text.substr(at, end - at); one != name) rest += (rest.empty() ? "" : "|") + one;
+            at = end + 1;
+        }
+        text = rest;
+    }
+    g_settings.keys[size_t(g_binding)] = name;
+    g_binding = -1;
+    g_status.clear();
+    g_status_bad = false;
+}
+
+// while an action waits, keys and mouse buttons are for it and not for the page
+bool TakeKey(UINT msg, WPARAM wp, LPARAM lp) {
+    if (g_binding < 0) return false;
+    switch (msg) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            if (HIWORD(lp) & KF_REPEAT) return true;
+            if (wp == VK_ESCAPE) g_binding = -1;
+            else BindKey(keys::FromWindows(int(wp)));
+            return true;
+        case WM_LBUTTONDOWN: BindKey(keys::kMouseLeft); return true;
+        case WM_RBUTTONDOWN: BindKey(keys::kMouseRight); return true;
+        case WM_MBUTTONDOWN: BindKey(keys::kMouseMiddle); return true;
+        case WM_XBUTTONDOWN: BindKey(GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? keys::kMouse4 : keys::kMouse5); return true;
+        case WM_MOUSEWHEEL: BindKey(GET_WHEEL_DELTA_WPARAM(wp) > 0 ? keys::kWheelUp : keys::kWheelDown); return true;
+        case WM_KILLFOCUS: g_binding = -1; return false;
+    }
+    return false;
+}
+
+// "1|Up" as the player reads it
+std::string Shown(const std::string& text) {
+    std::string shown;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = std::min(text.find('|', at), text.size());
+        std::string one = text.substr(at, end - at);
+        shown += (shown.empty() ? "" : "  or  ") + (one == "Return" ? "Enter" : one);
+        at = end + 1;
+    }
+    return shown.empty() ? "Not set" : shown;
+}
+
+void Keyboard() {
+    Settings& s = g_settings;
+    Section("Keyboard and mouse");
+    Rows([&] {
+        Toggle("Keyboard and mouse", "Play without a controller, or switch between them at any time.", s.keyboard_mouse);
+        ImGui::BeginDisabled(!s.keyboard_mouse);
+        Slide("Mouse speed", "How far the camera turns when you move the mouse.", s.mouse_sensitivity, 10, 500, "%d%%");
+        ImGui::EndDisabled();
+    });
+    if (!s.keyboard_mouse) {
+        g_binding = -1;
+        return;
+    }
+    Muted("Click a key to change it, then press the new key or mouse button. Esc cancels.");
+    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    if (BeginTable()) {
+        for (int i = 0; i < keys::kActions; i++) {
+            ImGui::TableNextRow(0, 38 * g_scale);
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(keys::kInfo[i].label);
+            ImGui::TableNextColumn();
+            bool waits = g_binding == i, none = s.keys[size_t(i)].empty();
+            if (waits || none) ImGui::PushStyleColor(ImGuiCol_Text, kOrange);
+            std::string label = (waits ? "Press a key..." : Shown(s.keys[size_t(i)])) + "##" + keys::kInfo[i].key;
+            if (ImGui::Button(label.c_str(), ImVec2(-1, 32 * g_scale))) g_binding = i;
+            if (waits || none) ImGui::PopStyleColor();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    if (ImGui::Button("Default keys", ImVec2(170 * g_scale, 34 * g_scale))) s.keys = DefaultKeys();
+    Muted("In menus, Enter and the left mouse button also select, and Backspace and the right one go back.");
+}
+
 void Controls() {
     Settings& s = g_settings;
     Section("Controller");
     const char* name = g_pad ? SDL_GetGamepadName(g_pad) : nullptr;
     ImGui::TextUnformatted(g_pad ? (name ? name : "Connected") : "No controller found");
-    Muted(g_pad ? "Plug in or switch controllers at any time, the game follows." : "Plug one in, or pair it in your Bluetooth settings.");
+    Muted(g_pad ? "Plug in or switch controllers at any time, the game follows." : "Plug one in, pair it in your Bluetooth settings, or play with the keyboard and mouse.");
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     Rows([&] {
-        Pick("Button prompts", "Automatic follows your controller. Choose a set yourself if Steam or DS4Windows makes a PlayStation pad look like an Xbox one.",
+        Pick("Button prompts", "Automatic follows what you play with. Choose a set yourself if Steam or DS4Windows makes a PlayStation pad look like an Xbox one.",
              s.button_prompts,
-             {{kPromptNames[0], 0}, {kPromptNames[1], 1}, {kPromptNames[2], 2}, {kPromptNames[3], 3}, {kPromptNames[4], 4}});
+             {{kPromptNames[0], 0}, {kPromptNames[1], 1}, {kPromptNames[2], 2}, {kPromptNames[3], 3}, {kPromptNames[4], 4}, {kPromptNames[5], 5}});
         Toggle("Vibration", "Controller rumble.", s.vibration);
     });
     int set = ShownSet();
@@ -989,12 +1097,15 @@ void Controls() {
     if (set >= 0) {
         ShowPrompts(set, 50 * g_scale);
         Muted("The old Black and White buttons are now the right and left shoulder buttons.");
+    } else if (s.button_prompts == 5) {
+        Muted("Shows your keys, as they are set below.");
     } else {
         Muted("Shows the 2001 Xbox buttons, with its Black and White buttons for the right and left shoulders.");
     }
     Section("Leaving the game");
     ImGui::TextWrapped("Hold %s for a moment, or press Esc on the keyboard. The game stops while you choose.",
                        set == 1 ? "Share" : set == 2 ? "Create" : set == 0 ? "View" : "Back");
+    Keyboard();
 }
 
 void Game() {
@@ -1222,7 +1333,7 @@ void Frame() {
     for (int i = 0; i < int(std::size(kPages)); i++) {
         ImVec2 at = ImGui::GetCursorScreenPos(), size(side, 42 * g_scale);
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##page", size)) g_page = i;
+        if (ImGui::InvisibleButton("##page", size)) g_page = i, g_binding = -1;
         bool lit = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         ImGui::PopID();
         ImDrawList* d = ImGui::GetWindowDrawList();
@@ -1383,6 +1494,7 @@ bool MakeDevice() {
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (TakeKey(msg, wp, lp)) return 0;
     if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(hwnd, msg, wp, lp)) return 1;
     switch (msg) {
         case WM_SIZE:
@@ -1404,6 +1516,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DragFinish(HDROP(wp));
             return 0;
         }
+        case WM_SYSCOMMAND:
+            if ((wp & 0xFFF0) == SC_KEYMENU) return 0;  // Alt is a key like any other
+            break;
         case WM_CLOSE:
             g_quit = true;
             return 0;

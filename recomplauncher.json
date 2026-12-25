@@ -505,7 +505,7 @@
     {
       "id": "button_prompts",
       "label": "Button Prompts",
-      "help": "Automatic follows your controller.",
+      "help": "Automatic follows what you play with.",
       "group": "Controls",
       "choices": [
         {
@@ -537,6 +537,12 @@
           "set": {
             "button_prompts": "4"
           }
+        },
+        {
+          "label": "Keyboard and mouse",
+          "set": {
+            "button_prompts": "5"
+          }
         }
       ],
       "defaults": {
@@ -564,6 +570,159 @@
       ],
       "defaults": {
         "vibration": "true"
+      }
+    },
+    {
+      "id": "keyboard_mouse",
+      "label": "Keyboard and Mouse",
+      "help": "Play without a controller, or switch between them at any time.",
+      "group": "Controls",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "keyboard_mouse": "true"
+          }
+        },
+        {
+          "label": "Off",
+          "set": {
+            "keyboard_mouse": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "keyboard_mouse": "true"
+      }
+    },
+    {
+      "id": "mouse_sensitivity",
+      "label": "Mouse Speed",
+      "help": "How far the camera turns when you move the mouse, in percent.",
+      "group": "Controls",
+      "slider": {
+        "key": "mouse_sensitivity",
+        "min": 10,
+        "max": 500,
+        "step": 5,
+        "format": "%.0f"
+      },
+      "defaults": {
+        "mouse_sensitivity": "100"
+      }
+    },
+    {
+      "id": "keys",
+      "label": "Keys",
+      "help": "In menus, Enter and the left mouse button also select. Esc opens the exit menu.",
+      "group": "Controls",
+      "bindings": {
+        "separator": "|",
+        "max": 3,
+        "actions": [
+          {
+            "label": "Move forward",
+            "key": "key_forward"
+          },
+          {
+            "label": "Move back",
+            "key": "key_backward"
+          },
+          {
+            "label": "Move left",
+            "key": "key_left"
+          },
+          {
+            "label": "Move right",
+            "key": "key_right"
+          },
+          {
+            "label": "Jump",
+            "key": "key_jump"
+          },
+          {
+            "label": "Use, pick up, evade",
+            "key": "key_use"
+          },
+          {
+            "label": "Punch, paint",
+            "key": "key_punch"
+          },
+          {
+            "label": "Kick, throw",
+            "key": "key_kick"
+          },
+          {
+            "label": "Block, sneak, lock on",
+            "key": "key_block"
+          },
+          {
+            "label": "Graffiti mode",
+            "key": "key_graffiti"
+          },
+          {
+            "label": "Inventory",
+            "key": "key_inventory"
+          },
+          {
+            "label": "Intuition",
+            "key": "key_intuition"
+          },
+          {
+            "label": "Larger, up",
+            "key": "key_up"
+          },
+          {
+            "label": "Previous piece, left",
+            "key": "key_previous"
+          },
+          {
+            "label": "Smaller, down",
+            "key": "key_down"
+          },
+          {
+            "label": "Next piece, right",
+            "key": "key_next"
+          },
+          {
+            "label": "Reset camera",
+            "key": "key_camera"
+          },
+          {
+            "label": "Left stick press",
+            "key": "key_left_stick"
+          },
+          {
+            "label": "Pause",
+            "key": "key_pause"
+          },
+          {
+            "label": "Back button",
+            "key": "key_back"
+          }
+        ]
+      },
+      "defaults": {
+        "key_forward": "W",
+        "key_backward": "S",
+        "key_left": "A",
+        "key_right": "D",
+        "key_jump": "Space",
+        "key_use": "E",
+        "key_punch": "Mouse Left",
+        "key_kick": "Mouse Right",
+        "key_block": "Shift",
+        "key_graffiti": "Ctrl",
+        "key_inventory": "Tab",
+        "key_intuition": "Q",
+        "key_up": "1|Up|Wheel Up",
+        "key_previous": "2|Left",
+        "key_down": "3|Down|Wheel Down",
+        "key_next": "4|Right",
+        "key_camera": "C",
+        "key_left_stick": "V",
+        "key_pause": "Return|P",
+        "key_back": "Backspace"
       }
     },
     {

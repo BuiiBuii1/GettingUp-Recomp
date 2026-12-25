@@ -1,6 +1,6 @@
 # Marc Ecko's Getting Up - PC Port
 
-Play the original Xbox version of **Marc Ecko's Getting Up: Contents Under Pressure** on a modern PC: true widescreen, high frame rates, current controllers, and your own music on the in-game iPod.
+Play the original Xbox version of **Marc Ecko's Getting Up: Contents Under Pressure** on a modern PC: true widescreen, high frame rates, current controllers, keyboard and mouse, and your own music on the in-game iPod.
 
 It is not an emulator. The Xbox game's code is recompiled into a program for your PC with [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
 
@@ -20,6 +20,7 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 - **Looks right on today's screens.** True widescreen with an unstretched HUD, any resolution, up to 300% render resolution, HDR.
 - **Runs smoothly.** Frame rates up to your monitor's, on Direct3D 12, Direct3D 11 or Vulkan.
 - **Controllers just work.** Xbox, PlayStation and Switch, with rumble and matching Xbox, PS4 or PS5 button prompts.
+- **Keyboard and mouse.** Real mouse look, keys you can change, and the prompts show your keys.
 - **Your music on the iPod.** Replace songs with your MP3, FLAC, WAV, M4A or WMA files, and restore the originals at any time.
 - **Discord status.** Shows your level, health, skills, rep and time played.
 - **Easy setup.** The launcher checks your disc image, puts it in place and prepares the game.
@@ -53,8 +54,24 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 
 **Controls**
 - Plug in or switch controllers at any time. The first one to press a button is player 1.
-- Button prompts follow your controller, or choose a set in the launcher, the original one included
+- Button prompts follow what you play with, or choose a set in the launcher, the original one included
 - **To leave the game,** hold View (Share, Create) for a moment or press Esc. The game stops while you choose.
+
+**Keyboard and mouse**
+
+| | | | |
+|---|---|---|---|
+| Move | W A S D | Camera | Mouse |
+| Jump | Space | Use, pick up, evade | E |
+| Punch, paint | Left button | Kick, throw | Right button |
+| Block, sneak, lock on | Shift | Graffiti mode | Ctrl (hold) |
+| Inventory | Tab (hold) | Intuition | Q |
+| Larger, smaller | 1 and 3, or the wheel | Previous and next piece | 2 and 4 |
+| Reset camera | C | Pause | Enter or P |
+
+- Change the keys and the mouse speed on the launcher's Controls page. To turn the camera the other way, use the game's own Options, Camera Controls.
+- In menus, Enter or the left button selects, Backspace or the right button goes back.
+- Switch between controller and keyboard at any time
 
 **Your own iPod songs** (converted on Windows)
 - Choose a song on the launcher's iPod page, pick your file, and give it a title and artist

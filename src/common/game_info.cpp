@@ -1,5 +1,6 @@
 #include "common/discord.h"
 #include "common/exit_menu.h"
+#include "common/keyboard.h"
 #include "common/options.h"
 
 #include <algorithm>
@@ -55,7 +56,9 @@ const wchar_t* PromptTextures() {
         case options::kPromptsPs4: return L"prompts\\ps4";
         case options::kPromptsPs5: return L"prompts\\ps5";
         case options::kPromptsOriginal: return L"";
+        case options::kPromptsKeyboard: return keyboard::Prompts().c_str();
     }
+    if (keyboard::Active() && !keyboard::Prompts().empty()) return keyboard::Prompts().c_str();
     switch (input::KindOnPort(0)) {
         case input::PadKind::PlayStation4: return L"prompts\\ps4";
         case input::PadKind::PlayStation5: return L"prompts\\ps5";
@@ -67,8 +70,22 @@ void MountSongs() {
     if (options::custom_songs) kernel::MountOverlay(app::DataDir() / "custom");
 }
 
+void Pad(int port, input::Pad& pad) {
+    exit_menu::Pad(port, pad);
+    keyboard::Pad(port, pad);
+}
+
+void WindowMade(void* hwnd) {
+    exit_menu::LoadFonts(hwnd);
+    keyboard::Window(hwnd);
+}
+
+bool Message(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result) {
+    return exit_menu::Message(hwnd, msg, wp, lp, result) || keyboard::Message(hwnd, msg, wp, lp, result);
+}
+
 void Rumble(int, uint16_t& left, uint16_t& right) {
-    if (!options::vibration) left = right = 0;
+    if (!options::vibration || keyboard::Active()) left = right = 0;
 }
 
 }  // namespace
@@ -92,17 +109,19 @@ const app::GameInfo app::kGame = {
                 {"custom_songs", &options::custom_songs, nullptr},
                 {"discord", &options::discord, nullptr},
                 {"button_prompts", nullptr, &options::button_prompts},
+                {"keyboard_mouse", &options::keyboard_mouse, nullptr},
+                {"mouse_sensitivity", nullptr, &options::mouse_sensitivity},
                 {"fov", nullptr, &options::fov},
                 {"camera_distance", nullptr, &options::camera_distance},
                 {"brightness", nullptr, &options::brightness}},
-    .load = nullptr,                      // reads more from the settings file's toml::table
-    .save = nullptr,                      // writes more into it
+    .load = keyboard::Load,               // reads more from the settings file's toml::table
+    .save = keyboard::Save,               // writes more into it
     .init = MountSongs,                   // after the settings load, before the window and boot
     .loaded = discord::Start,             // image in memory, before its entry point runs
-    .window = exit_menu::LoadFonts,                    // the game window is up
-    .message = exit_menu::Message,                   // window messages first; true takes one
+    .window = WindowMade,                 // the game window is up
+    .message = Message,                   // window messages first; true takes one
     .ui = Ui,                             // ImGui drawing each frame
-    .pad = exit_menu::Pad,                       // changes a polled pad
+    .pad = Pad,                           // changes a polled pad
     .rumble = Rumble,                     // changes a rumble before it is set
     .frame_aspect = options::FrameAspect,
     .frame_colour = FrameColour,

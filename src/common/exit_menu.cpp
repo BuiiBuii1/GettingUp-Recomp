@@ -17,6 +17,7 @@
 #include <imgui.h>
 
 #include "app/app.h"
+#include "common/keyboard.h"
 #include "common/options.h"
 
 namespace exit_menu {
@@ -85,6 +86,8 @@ uint16_t Held(const input::Pad& pad) {
 struct Names {
     const char *back, *select, *cancel;
 };
+bool OnPad() { return input::KindOnPort(0) != input::PadKind::None && !keyboard::Active(); }
+
 Names ButtonNames() {
     static constexpr Names kXbox{"VIEW", "A", "B"}, kPs4{"SHARE", "Cross", "Circle"}, kPs5{"CREATE", "Cross", "Circle"},
         kOriginal{"BACK", "A", "B"};
@@ -105,7 +108,7 @@ ImVec2 Size(const char* text, float size) { return g_font->CalcTextSizeA(size, F
 
 // "Hold [VIEW] or Esc to exit", filling up while Back is held
 void DrawHint(ImDrawList* d, ImVec2 screen, float scale, float filled) {
-    bool pad = input::KindOnPort(0) != input::PadKind::None;
+    bool pad = OnPad();
     const char* key = pad ? ButtonNames().back : "ESC";
     const char* before = pad ? "Hold" : "Press";
     const char* after = "to exit";
@@ -148,7 +151,7 @@ void DrawMenu(ImDrawList* d, ImVec2 screen, float scale) {
         d->AddText(g_font, 20 * scale, ImVec2((a.x + b.x - text.x) / 2, (a.y + b.y - text.y) / 2), on ? kInk : kPaper, kNames[i]);
         if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Choose(i);
     }
-    bool pad = input::KindOnPort(0) != input::PadKind::None;
+    bool pad = OnPad();
     std::string keys = pad ? std::string(ButtonNames().select) + "  Select      " + ButtonNames().cancel + "  Back" : "Enter  Select      Esc  Back";
     d->AddText(g_font, 15 * scale, ImVec2(at.x + edge, at.y + 220 * scale), kGrey, keys.c_str());
 }
@@ -156,6 +159,7 @@ void DrawMenu(ImDrawList* d, ImVec2 screen, float scale) {
 }  // namespace
 
 bool Up() { return g_up; }
+bool FrontEnd() { return g_front_end; }
 void MovieFrame() { g_movie = GetTickCount64(); }
 
 void Opened(const std::string& name) {

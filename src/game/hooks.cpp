@@ -7,6 +7,7 @@
 
 #include "app/app.h"
 #include "common/exit_menu.h"
+#include "common/keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "xdk/hle.h"
@@ -161,6 +162,43 @@ X86_FUNC(sub_00242720) {  // (picture, x, y, width, height), the caller pops
     Reshape(kept.data(), picture, w, h, shape, g_full_picture ? 1.0f : kFilmHeight);
     __imp__sub_00242720(ctx, base);
     std::memcpy(picture, kept.data(), pixels * 4);
+}
+
+// The camera behind Trane: 0xF12C0 asks 0xEE450 (from a mouse, move, look, ...) for the player's input, turns it into a
+// turning speed that fades out and adds that to the angles. A mouse is no speed: it sets what 0xF12C0 will turn by this
+// frame, and leaves nothing for the next. The PC version's own way for a mouse is still in there, with its larger limits.
+X86_EXTERN_FUNC(__imp__sub_000EE450);
+X86_FUNC(sub_000EE450) {
+    constexpr uint32_t kFromThirdPerson = 0xF1335;
+    constexpr uint32_t kFromMouse = 0x208, kTicks = 0x9C, kYaw = 0xA0, kPitch = 0xA4;  // in the camera
+    constexpr uint32_t kInvertPitch = 0x171, kInvertYaw = 0x172;                       // in the engine's variables
+    uint32_t caller = R32(ctx.esp), flag = R32(ctx.esp + 4), look = R32(ctx.esp + 12);
+    __imp__sub_000EE450(ctx, base);
+    if (caller != kFromThirdPerson) return;
+    static float owed_yaw = 0, owed_pitch = 0;  // more than the game turns in a frame waits for the next ones
+    float yaw, pitch;
+    if (!keyboard::Look(yaw, pitch)) {
+        owed_yaw = owed_pitch = 0;
+        return;
+    }
+    uint32_t camera = flag - kFromMouse, vars = g_engine_vars;
+    if (vars && G<uint8_t>(vars + kInvertYaw)) yaw = -yaw;
+    if (vars && G<uint8_t>(vars + kInvertPitch)) pitch = -pitch;
+    float ticks = ReadFloat(camera + kTicks);
+    float kept = 1.0f - std::min(ticks * 0.25f, 0.5f);  // what the fading leaves of it
+    float most = std::min(ticks * 0.4f, 0.5f) * kept;   // and the game's limits, before it
+    owed_yaw += yaw;
+    owed_pitch += pitch;
+    yaw = std::clamp(owed_yaw, -0.69f * most, 0.69f * most);
+    pitch = std::clamp(owed_pitch, -0.41f * most, 0.41f * most);
+    owed_yaw -= yaw;
+    owed_pitch -= pitch;
+    WriteFloat(camera + kYaw, yaw / kept);
+    WriteFloat(camera + kPitch, pitch / kept);
+    G<uint8_t>(flag) = 1;
+    constexpr float kTouched = 1e-6f;  // the game waits before it moves the camera back by itself
+    WriteFloat(look, yaw ? kTouched : 0.0f);
+    WriteFloat(look + 4, pitch ? kTouched : 0.0f);
 }
 
 // The game's logic runs at 60 ticks a second whatever the frame rate, and a button press counts only in the pad sample
