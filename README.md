@@ -37,7 +37,7 @@ It is not an emulator. The Xbox game's code is recompiled into a program for you
 
 ### Linux and Steam Deck (beta)
 
-`GettingUp-x86_64.AppImage` is for desktop Linux, `GettingUp-Linux.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
+The Linux downloads are still at [v1.3.0](https://github.com/BuiiBuii1/GettingUp-Recomp/releases/tag/v1.3.0), without keyboard and mouse support. `GettingUp-x86_64.AppImage` is for desktop Linux, `GettingUp-Linux.tar.gz` for desktop Linux and Steam Deck. Both need Wine or Proton: see [the instructions](linux/README-Linux.md). They have not been tested on a real Linux PC or Steam Deck yet, so reports are very welcome.
 
 ### What your PC needs
 
