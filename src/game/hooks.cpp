@@ -213,6 +213,69 @@ X86_FUNC(sub_000AEF70) {
     if (!ticks) W32(pad + kSamplesDue, 0);
 }
 
+// Between two ticks the game goes on moving Trane and his pose, but the way he faces turns only with a tick (0x41370),
+// which shows as jitter above 60 fps. Once a frame's update (0xB3810) is through, his matrix gets a direction between the
+// last two for the drawing, and its own back before the next update: the game's logic never sees the other.
+namespace {
+struct Facing {
+    uint32_t player = 0;
+    float before[12] = {};  // the matrix's three directions ahead of the last tick
+    bool blended = false;   // what the matrix has now, in place of
+    float own[12] = {}, shown[12] = {};
+} g_facing;  // the title's thread alone
+
+constexpr uint32_t kMatrix = 0x160;  // in an actor: four rows of four, the last one where it is
+
+uint32_t Player() {
+    uint32_t game = R32(0x7CFAE8);
+    return game ? R32(game + 0xC) : 0;
+}
+
+// false when there is nothing to blend, or he was turned around at once
+bool Blend(uint32_t player, const float (&now)[12], float (&out)[12]) {
+    constexpr uint32_t kSinceTick = 0x5B8;  // seconds
+    constexpr float kLeastCosine = 0.5f;
+    const float* old = g_facing.before;
+    float part = std::clamp(ReadFloat(player + kSinceTick) * 60.0f, 0.0f, 1.0f);
+    std::memcpy(out, now, sizeof out);
+    for (int row = 0; row < 12; row += 4) {
+        if (now[row] * old[row] + now[row + 1] * old[row + 1] + now[row + 2] * old[row + 2] < kLeastCosine) return false;
+        float length = 0;
+        for (int i = row; i < row + 3; i++) {
+            out[i] = old[i] + (now[i] - old[i]) * part;
+            length += out[i] * out[i];
+        }
+        length = std::sqrt(length);
+        for (int i = row; i < row + 3; i++) out[i] /= length;
+    }
+    return std::memcmp(out, now, sizeof out) != 0;
+}
+}  // namespace
+X86_EXTERN_FUNC(__imp__sub_00041370);
+X86_FUNC(sub_00041370) {
+    uint32_t actor = ctx.ecx;
+    if (actor && actor == Player()) {
+        g_facing.player = actor;
+        std::memcpy(g_facing.before, HostPtr(actor + kMatrix), sizeof g_facing.before);
+    }
+    __imp__sub_00041370(ctx, base);
+}
+X86_EXTERN_FUNC(__imp__sub_000B3810);
+X86_FUNC(sub_000B3810) {
+    uint32_t player = Player();
+    if (g_facing.blended && player && player == g_facing.player && !std::memcmp(HostPtr(player + kMatrix), g_facing.shown, sizeof g_facing.shown))
+        std::memcpy(HostPtr(player + kMatrix), g_facing.own, sizeof g_facing.own);
+    g_facing.blended = false;
+    __imp__sub_000B3810(ctx, base);
+    uint32_t cap = app::Get().fps_cap;
+    player = Player();
+    if (!player || player != g_facing.player || (cap > app::kFpsCapRefresh && cap <= 60)) return;
+    std::memcpy(g_facing.own, HostPtr(player + kMatrix), sizeof g_facing.own);
+    if (!Blend(player, g_facing.own, g_facing.shown)) return;
+    std::memcpy(HostPtr(player + kMatrix), g_facing.shown, sizeof g_facing.shown);
+    g_facing.blended = true;
+}
+
 // The 2D layer: 0x1F7060 draws the tiles and letters gathered so far, screen positions in the 640x480 frame, which a
 // wide screen stretches. Those of the widget tree (0x1AE1C0 draws one tree: the HUD, a menu, a message) are narrowed
 // back to their own shape. The spray can and the item wheel are a tree of another kind, drawn by 0x522A10. Fades and the letterbox bars come from elsewhere and still cover the frame, and so do the

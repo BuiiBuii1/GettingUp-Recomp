@@ -41,6 +41,7 @@ std::mutex g_lock;  // the keys: the window's thread and the game's
 struct Key {
     bool down = false;
     uint64_t since = 0;
+    bool spent = false;  // pressed before a menu came or went: what it means there takes another press
 } g_keys[keys::kCount];
 bool g_wait = false;  // what is held was pressed in the exit menu
 
@@ -58,22 +59,25 @@ void Use(bool keyboard) {
     if (g_active.exchange(keyboard) != keyboard) _putenv_s(kUsedVariable, keyboard ? "1" : "");
 }
 
-// the picture behind the game's pause menus is blurred
+// the game's pause shell (IRhapsodyPauseShell; 0x2B08B0 opens it, 0x2B0910 closes it), its questions included
 bool InMenu() {
-    constexpr uint32_t kPauseBlur = 0x7DA75E;
-    return exit_menu::FrontEnd() || kernel::G<uint8_t>(kPauseBlur) != 0;
+    constexpr uint32_t kPauseShell = 0x8F6F10, kOpen = 0x260;
+    if (exit_menu::FrontEnd()) return true;
+    uint32_t shell = kernel::G<uint32_t>(kPauseShell);
+    return shell && kernel::G<uint8_t>(shell + kOpen) != 0;
 }
 
 void Press(int key, bool down) {
     if (key < 0) return;
     std::lock_guard lock(g_lock);
-    if (down && !g_keys[key].down) g_keys[key].since = GetTickCount64();
+    if (down && !g_keys[key].down) g_keys[key].since = GetTickCount64(), g_keys[key].spent = false;
     g_keys[key].down = down;
     if (down && !exit_menu::Up()) Use(true);
 }
 
 bool Held(int key) {
     const Key& k = g_keys[key];
+    if (k.spent) return false;
     return k.down || (k.since && GetTickCount64() - k.since < kShortestMs);
 }
 
@@ -215,9 +219,14 @@ void Pad(int port, input::Pad& pad) {
     bool any = std::any_of(std::begin(g_keys), std::end(g_keys), [](const Key& k) { return k.down; });
     if (exit_menu::Up()) g_wait = true;
     else if (!any) g_wait = false;
+    using namespace keys;
+    static bool was_menu = menu;
+    if (menu != was_menu) {  // these do one thing in a menu and another out of it
+        was_menu = menu;
+        for (int key : {kEnter, kBackspace, kMouseLeft, kMouseRight, kMouseMiddle, kMouse4, kMouse5, kX, kY}) g_keys[key].spent = true;
+    }
     if (g_wait) return;
 
-    using namespace keys;
     auto analog = [&](int button, bool on) { if (on) pad.analog[button] = 255; };  // A B X Y black white triggers
     auto digital = [&](int button, bool on) { if (on) pad.buttons |= uint16_t(1 << button); };
     // in menus the mouse and Enter do what they do in any other; a mouse button keeps its place in the game out of there
